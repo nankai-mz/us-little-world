@@ -1,4 +1,4 @@
-import { WelcomeCover } from "./JournalCover";
+import { LockKeyhole } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { App } from "./App";
 import { createHostedService } from "./platform";
@@ -42,6 +42,14 @@ export function HostedWeb() {
     setPassword("");
   }, []);
   const account = session?.account;
+  useEffect(() => {
+    if (account) return;
+    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!theme) return;
+    const previousTheme = theme.content;
+    theme.content = "#191e5d";
+    return () => { theme.content = previousTheme; };
+  }, [account]);
   const storageAvailable = useMemo(() => {
     if (!account) return false;
     try {
@@ -138,20 +146,28 @@ export function HostedWeb() {
     </WebInstall>
   );
   return (
-    <main className="welcome">
-      <WelcomeCover />
-      <div className="welcome-form">
-        <h2>登录双人空间</h2>
-        <form onSubmit={signIn}>
-          <label className="field"><span>网站账号</span>
-            <input value={name} onChange={(event) => setName(event.target.value)} autoComplete="username" autoCapitalize="none" required />
-          </label>
-          <label className="field"><span>网站密码</span>
-            <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required />
-          </label>
-          {error && <p role="alert" className="error-text">{error}</p>}
-          <button className="primary full" disabled={busy}>{busy ? "正在连接…" : "登录"}</button>
-        </form>
+    <main className="hosted-login">
+      <div className="hosted-login__brand"><strong>Us.</strong><span>我们的小世界</span></div>
+      <div className="hosted-login__content">
+        <h1>两个人的<br />生活收集册</h1>
+        <section className="hosted-login__card" aria-labelledby="hosted-login-title">
+          <h2 id="hosted-login-title">登录双人空间</h2>
+          <form onSubmit={signIn}>
+            <div className="hosted-login__field">
+              <label htmlFor="hosted-login-account">网站账号</label>
+              <input id="hosted-login-account" name="username" value={name} onChange={(event) => setName(event.target.value)}
+                autoComplete="username" autoCapitalize="none" required />
+            </div>
+            <div className="hosted-login__field">
+              <label htmlFor="hosted-login-password">网站密码</label>
+              <PasswordInput id="hosted-login-password" name="password" value={password} onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password" iconToggle required />
+            </div>
+            {error && <p role="alert" className="hosted-login__error">{error}</p>}
+            <button className="hosted-login__submit" disabled={busy}>{busy ? "正在连接…" : "登录"}</button>
+          </form>
+        </section>
+        <p className="hosted-login__privacy"><LockKeyhole size={17} aria-hidden="true" />双人私密手账</p>
       </div>
     </main>
   );
