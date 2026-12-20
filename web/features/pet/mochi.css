@@ -1,0 +1,185 @@
+.mochi button.mochi-pet {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+  container-type: inline-size;
+  cursor: pointer;
+}
+.mochi-pet * {pointer-events:none}
+.bun,.bun-side {position:absolute;inset:0}
+.bun {transform-origin:50% 90%;animation:breathing 3s ease-in-out infinite alternate}
+.bun-side {--s:1}
+.bun-side.right {--s:-1}
+.bun i {position:absolute;display:block}
+.bun-ear,.bun-body,.bun-foot,.bun-paw {
+  background-image:url(/assets/mochi-parts.png);
+  background-repeat:no-repeat;
+}
+/* Atlas rectangles in normalized CSS background coordinates. */
+.bun-body {inset:23% 10% 6%;background-size:142% 144%;background-position:0 52%;z-index:1}
+.bun-ear {
+  width:24%;height:35%;top:2%;left:28%;background-size:336% 253%;
+  background-position:99% 14%;transform-origin:50% 92%;
+  transform:rotate(calc(-18deg * var(--s)));animation:listen 6s ease-in-out infinite;
+}
+.right .bun-ear {left:48%;animation-delay:-2.6s}
+.bun-foot,.bun-paw {background-size:333% 429%;background-position:99.7% 75%}
+.bun-foot {width:21%;height:16%;bottom:2%;left:24%;transform:rotate(14deg)}
+.right .bun-foot {left:55%;transform:rotate(-14deg)}
+.bun-paw {
+  width:19%;height:16%;top:61%;left:20%;z-index:4;
+  filter:drop-shadow(-1cqw 1.7cqw 1.4cqw #a35c2d52);
+  transform:rotate(calc(-35deg * var(--s)));
+}
+.right .bun-paw {left:61%}
+.bun-eye {
+  z-index:3;top:40%;left:36%;width:5.8%;height:8.5%;border-radius:50%;
+  background:radial-gradient(circle at 64% 24%,#fffdf6 0 11%,transparent 15%),
+    radial-gradient(ellipse at 45% 100%,#b37043,transparent 36%),linear-gradient(150deg,#985531,#391609 50%,#7e3715);
+  box-shadow:inset 0 0 1cqw #56220f, -.25cqw .5cqw .7cqw #a4533038;animation:blink 4.4s infinite;
+}
+.right .bun-eye {left:58%;animation-delay:.025s}
+.bun-blush {
+  top:45%;left:21%;width:20%;height:12%;z-index:2;
+  background:radial-gradient(ellipse,#ff9383b0,transparent 70%);
+}
+.right .bun-blush {left:59%}
+.bun-blush:after {
+  content:"";position:absolute;inset:36% 27%;transform:skew(-25deg);
+  background:repeating-linear-gradient(90deg,#f78670 0 1cqw,transparent 1cqw 3.8cqw);
+}
+.bun-mouth {
+  z-index:3;left:45%;top:46%;width:10%;height:10.5%;border-radius:23% 23% 55% 55%;
+  background:radial-gradient(ellipse at 50% 104%,#ffa28e 24%,#fc8971 49%,transparent 52%),linear-gradient(#792b19,#df7055);
+}
+.mochi-pet b {
+  position:absolute;top:-8%;left:43%;font: bold 16cqw/1 system-ui;
+  color:#ffb7a1;text-shadow:0 1cqw 1cqw #bc492550,0 0 2cqw white;
+  animation:float-heart 2s ease-in-out infinite alternate;
+}
+.mochi-pet b[data-lit="1"] {color:#ff9276}
+.mochi-pet b[data-lit="2"] {color:#ff505e;text-shadow:0 0 12px white}
+
+[data-action=ear][data-side=left] .left .bun-ear,
+[data-action=ear][data-side=right] .right .bun-ear {animation:ear-flick .42s 3}
+[data-action=cheek][data-side=left] .left .bun-eye,
+[data-action=cheek][data-side=right] .right .bun-eye,
+:is([data-action=stroke],[data-action=head],[data-action=hug],[data-action=pat],[data-action=belly],[data-action=sleep]) .bun-eye {
+  animation:none;background:none;box-shadow:none;height:5%;top:42%;
+  border-top:1.5cqw solid #622c16;border-radius:50%;
+}
+[data-action=sleep] .bun-eye {transform:rotate(180deg)}
+[data-action=sleep] .bun-mouth {width:5%;left:47.5%;height:4%;top:49%;border-radius:50%}
+[data-action=sleep] .bun-ear {animation:none;transform:rotate(calc(-55deg * var(--s)))}
+:is([data-action=pat],[data-action=head],[data-action=stroke]) .bun {animation:nuzzle .68s 2}
+:is([data-action=pat],[data-action=head],[data-action=stroke]) .bun-ear {animation:ear-flick .68s 2}
+:is([data-action=play],[data-action=foot]) .bun-foot {animation:kick .5s 3}
+:is([data-action=play],[data-action=foot]) .right .bun-foot {animation-delay:.23s}
+[data-action=paw][data-side=left] .left .bun-paw,
+[data-action=paw][data-side=right] .right .bun-paw,
+:is([data-action=belly],[data-action=play]) .bun-paw {animation:wave .42s 3}
+[data-action=belly] .bun {animation:giggle .23s 6}
+:is([data-action=hug],[data-action=feed]) .bun-paw {animation:hold-paws 1.4s both}
+[data-action=hug] b {animation:heart-up 1.4s}
+[data-action=feed] .bun-mouth {animation:chew .28s 5}
+.bun-treat,.bun-dream {position:absolute;z-index:5;top:53%;left:40%;font-size:16cqw;animation:bite 1.4s both}
+.bun-dream {top:16%;left:72%;font:bold 9cqw system-ui;color:#81401f;animation:heart-up 1.5s}
+
+@keyframes breathing {to{translate:0 -1%;rotate:1deg}}
+@keyframes blink {0%,92%,97%,100%{scale:1}95%{scale:1 .06}}
+@keyframes listen {84%,94%{rotate:0deg}89%{rotate:calc(10deg * var(--s))}}
+@keyframes ear-flick {45%{rotate:calc(-28deg * var(--s))}78%{rotate:calc(10deg * var(--s))}}
+@keyframes nuzzle {50%{rotate:-7deg;translate:-2% 1%}}
+@keyframes kick {50%{translate:calc(-32% * var(--s)) -20%;rotate:calc(35deg * var(--s))}}
+@keyframes wave {50%{translate:calc(-37% * var(--s)) -77%;rotate:calc(69deg * var(--s))}}
+@keyframes giggle {50%{translate:0 -2%;rotate:-3deg}}
+@keyframes hold-paws {24%,84%{translate:calc(66% * var(--s)) -42%;rotate:calc(83deg * var(--s))}}
+@keyframes bite {0%{translate:0 80%;opacity:0}32%{translate:0 -8%;opacity:1}90%,100%{translate:0 -60%;scale:0}}
+@keyframes chew {50%{scale:.76 .38}}
+@keyframes float-heart {to{translate:0 -15%;rotate:8deg}}
+@keyframes heart-up {65%{translate:0 -40%;scale:1.35}}
+@media(prefers-reduced-motion:reduce){
+  .mochi .mochi-pet * {animation:none!important}
+}
+
+.mochi-pet[data-action=""] .bun {transform:translateX(5%) rotate(-10deg)}
+.mochi-pet[data-action=""] .left .bun-foot {translate:-58% -24%;rotate:26deg}
+.mochi-pet[data-action=""] .right .bun-paw {translate:22% -36%}
+.mochi-pet[data-action=""] .bun-mouth {border-radius:22% 22% 55% 55% / 15% 15% 80% 80%}
+.mochi-icon {
+  background:url(/assets/mochi-icons.png) 0 0 / 200% 200% no-repeat;
+  aspect-ratio:1;
+}
+.mochi-actions .mochi-icon {width:min(14vw,60px);margin:0 auto}
+.mochi-icon.pat {background-position:100% 0}
+.mochi-icon.play {background-position:0 100%}
+.mochi-icon.sleep {background-position:100% 100%}
+.bun-treat {width:20%}
+.mochi-actions button:active .mochi-icon {translate:0 2px}
+.mochi-scene .mochi-talk {font-weight:600;box-shadow:0 3px 12px #b37d5821}
+.mochi-meter progress {appearance:none}
+
+/* The window is to the right. Keep glints and shadows facing it on both sides. */
+.bun-body {filter:drop-shadow(-1cqw 1.6cqw 1.6cqw #8f431c3b)}
+.bun-foot {filter:drop-shadow(-.7cqw .9cqw .6cqw #913c1940)}
+.bun-mouth {box-shadow:inset 0 .6cqw .7cqw #81281663,0 .3cqw .3cqw #fff4dd}
+:is([data-action=pat],[data-action=stroke],[data-action=hug],[data-action=cheek],[data-action=head]) .bun-mouth {
+  background:none;box-shadow:none;border-bottom:1.3cqw solid #81391e;
+  height:5%;width:8%;left:46%;border-radius:50%;top:46%;
+}
+:is([data-action=hug],[data-action=cheek],[data-action=belly]) .bun-blush {
+  background:radial-gradient(ellipse,#ff7c72c9,#ff999478 40%,transparent 72%);
+  scale:1.23;
+}
+[data-action=belly] .bun-mouth {width:13%;left:43.5%;height:12%}
+[data-action=sleep] .bun-mouth {background:linear-gradient(#78341c,#bd634d)}
+[data-action=sleep] .bun-eye {height:3%;border-top-width:1cqw}
+[data-action=sleep] .bun-blush {opacity:.6}
+.mochi-pet b {
+  top:-4%;left:46%;width:14%;height:13%;font-size:0;
+  --heart:#ff9a82;
+  background:radial-gradient(ellipse at 73% 17%,#fff 1%,transparent 13%),
+    radial-gradient(ellipse at 33% 25%,#ffd3bb,transparent 40%),
+    linear-gradient(155deg,#ffcab7,var(--heart) 60%,#e46350);
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 94'%3E%3Cpath d='M50 91C38 85 0 59 0 30C0 1 31 -10 50 14C69 -10 100 1 100 30C100 59 62 85 50 91Z'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.mochi-pet b[data-lit="1"] {--heart:#ff7866}
+.mochi-pet b[data-lit="2"] {--heart:#ff424f}
+.mochi-scene .mochi-talk {right:2%;top:21%;font-size:clamp(12px,3.3vw,15px)}
+
+/* Compression spreads the lower torso. Feet stay planted until takeoff. */
+.mochi-pet {--press:0;--lean:0;--lift:0;--lag:0}
+.bun-body canvas {display:block;width:100%;height:100%}
+.bun-body {
+  inset:calc(23% + 6% * var(--press) - 2% * var(--lift))
+    calc(10% - 3.6% * var(--press) + 1.4% * var(--lift)) 6%;
+  translate:calc(2% * var(--lean)) 0;
+}
+.bun-side .bun-ear {
+  top:calc(2% + 6% * var(--press) - 2% * var(--lift));
+  translate:calc(15% * var(--lean) - 15% * var(--lag)) 0;
+  transform:rotate(calc((-18deg - 12deg * var(--press)) * var(--s) + 8deg * var(--lean) - 14deg * var(--lag)));
+}
+.mochi-pet[data-action=sleep] .bun-ear {transform:rotate(calc(-55deg * var(--s)))}
+.bun-eye,.bun-blush,.bun-mouth {
+  translate:calc(4cqw * var(--lean)) calc(4cqw * var(--press) - 1.3cqw * var(--lift));
+}
+.bun-paw {
+  margin-top:calc(2% * var(--press));
+  margin-left:calc(2% * var(--lean) - 2% * var(--s) * var(--press));
+  filter:drop-shadow(calc(-1cqw - .6cqw * var(--lean)) calc(1.6cqw + .8cqw * var(--lift)) 1.3cqw #9a502756);
+}
+:is([data-action=play],[data-action=foot]) .bun {
+  translate:0 calc(-10% * var(--lift));
+  rotate:calc(5deg * var(--lift));
+}
+.mochi button.mochi-pet:before {
+  opacity:calc(1 - .61 * var(--lift));
+  translate:calc(-8% * var(--lift) + 3% * var(--lean)) 0;
+  scale:calc(1 + .15 * var(--press) - .18 * var(--lift)) calc(1 + .38 * var(--lift));
+  filter:blur(calc(1cqw + 1.4cqw * var(--lift)));
+}
+.mochi-gl {position:absolute;inset:0;width:100%;height:100%;visibility:hidden}
+[data-three=ready] .mochi-gl {visibility:visible}
+[data-three=ready] .bun-side,[data-three=ready] .bun-body,[data-three=ready] .bun-mouth {visibility:hidden}
+[data-three=ready] .bun {z-index:1}

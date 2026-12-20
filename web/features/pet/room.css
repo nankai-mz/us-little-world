@@ -1,0 +1,66 @@
+.pet-illustration > img.mochi-preview {
+  background: url(/assets/mochi-room.png) center/cover;
+  padding: 34px 0 24px;
+  border-radius: 20px;
+}
+.mochi {
+  scroll-margin-top: 64px;
+  font-family: system-ui, sans-serif;
+  width: min(100%, 470px);
+  margin: auto;
+  background: linear-gradient(#ffdec9,#ffede0);
+  color: #652e19;
+  border-radius: 26px;
+  overflow: hidden;
+  text-align: center;
+  box-shadow: 0 12px 36px #a9582520;
+}
+.mochi-scene {
+  background: linear-gradient(transparent 83%,#ffdfca),url(/assets/mochi-room.png) center/100% 100%;
+  position: relative;
+  aspect-ratio: 1/1.17;
+  padding-top: 4%;
+}
+.mochi-scene h2 {color: inherit; font-size: 24px; margin: 0 10px 3px; overflow-wrap:anywhere}
+.mochi-scene small {color:white;background:#bd4b36;padding:3px 8px;border-radius:20px;font-size:13px;vertical-align:middle}
+.mochi-scene > span {font-size:13px}
+.mochi button.mochi-pet {
+  position:absolute; width:73%; left:13.5%; bottom:14%; padding:0;
+  background:none; border:0; aspect-ratio:1; overflow:visible;
+}
+.mochi-pet:before,.mochi-mat {position:absolute;content:"";bottom:0;left:22%;width:56%;height:8%;background:#9e461b61;filter:blur(6px);border-radius:50%}
+.mochi-mat {bottom:13%;left:15%;width:70%;height:12%;filter:none;background:repeating-linear-gradient(35deg,#f8b29b 0 9px,#ffe6cd 9px 18px);border:4px solid ivory}
+.mochi-scene .mochi-plant,.mochi-scene .mochi-flower {
+  position:absolute;bottom:23%;width:33%;aspect-ratio:1/2;right:-9%;
+  background:url(/assets/mochi-vases.png) left center/200% 100% no-repeat;
+  filter:drop-shadow(-5px 4px 3px #a6552426);
+}
+.mochi-scene .mochi-flower {background-position:right center}
+.mochi-scene .mochi-plant:has(+ .mochi-flower) {left:-11%;bottom:20%;width:28%}
+.mochi-scene {isolation:isolate;overflow:hidden}
+.mochi-scene::before {
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+  background:radial-gradient(ellipse at 96% 32%,#fff8d99c,transparent 48%),
+    linear-gradient(132deg,transparent 40%,#fff2cb55 52%,transparent 64%);
+}
+.mochi-pet:before {
+  left:0;width:80%;bottom:-1%;height:11%;filter:blur(3px);
+  background:radial-gradient(ellipse at 68% 45%,#8a3b17a1,transparent 39%),
+    radial-gradient(ellipse,#bc693e88,transparent 71%);
+}
+.mochi-talk {position:absolute;right:4%;top:19%;background:#fff9efed;padding:6px 10px;border-radius:16px 16px 16px 2px;pointer-events:none}
+.mochi-pair {position:absolute;bottom:4%;left:10%;width:80%;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(white,white) center/80% 2px no-repeat}
+.mochi-pair span,.mochi-pair strong {border-radius:22px;background:#fff5e9;padding:4px 14px;font-weight:bold;max-width:40%;overflow-wrap:anywhere}
+.mochi-pair span[data-present=true] {background:#b34735;color:white}
+.mochi-pair strong {position:absolute;left:50%;transform:translateX(-50%);color:#e64f47}
+.mochi-actions,.mochi-tabs,.mochi-meter {display:flex;align-items:center;justify-content:space-evenly}
+.mochi-actions,.mochi-meter {border:1px solid white;border-radius:22px;background:#ffffff65;margin:0 4% 8px;padding:8px}
+.mochi-meter {font-size:13px;gap:8px}
+.mochi-meter progress {flex:1;min-width:0;accent-color:#ed735e;height:13px}
+.mochi-meter progress::-webkit-progress-bar {background:#f3cbb6;border-radius:10px}
+.mochi-meter progress::-webkit-progress-value {background:#ee705e;border-radius:10px}
+.mochi-actions button,.mochi-tabs button {flex:1;background:none;border:none;color:inherit;min-height:44px;font-size:15px;font-weight:600;border-radius:16px}
+.mochi-actions span {display:block;font-size:29px;margin-bottom:4px}
+.mochi-tabs {padding-bottom:6px}
+.mochi-tabs button[aria-expanded=true],.mochi-actions button:hover {background:#fff8ef}
+.mochi .card {text-align:left;color:var(--text,#62331f);margin:8px}

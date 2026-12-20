@@ -1,3 +1,4 @@
+import { PetRoom } from "./features/pet/PetRoom";
 import {
   lazy,
   Suspense,
@@ -1429,12 +1430,12 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                   </div>
                   <button type="button"
                     className="pet-illustration"
-                    aria-label="打开糯米的小屋"
                     onClick={() => go("interaction", "pet")}
                   >
                     <img
-                      src="/assets/pet-room.svg"
-                      alt="奶油色小兔糯米在温馨的小屋里"
+                    aria-label={`打开${pet?.name || "糯米"}的小屋`}
+                      className="mochi-preview" src="/assets/mochi.png"
+                      alt=""
                     />
                     <span className="pet-speech">
                       {pet?.energy && pet.energy < 50
@@ -2157,34 +2158,14 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                 })()
               )}
               {section === "pet" && (
-                <div className="pet-page">
-                  <div
-                    className={`pet-room-large ${petEffect ? `pet-effect-${petEffect}` : ""}`}
-                  >
-                    <img src="/assets/pet-room.svg" alt="小兔糯米的温馨小屋" />
-                    {petEffect && (
-                      <span className="pet-floating" role="status">
-                        {petEffect === "feed"
-                          ? "🥕 吃饱饱，好开心"
-                          : petEffect === "pat"
-                            ? "♡ ♡ 收到你的摸摸"
-                            : petEffect === "play"
-                              ? "✧ 一起玩了一小会"
-                              : "☾ 做一个软软的梦"}
-                      </span>
-                    )}
-                    <div className="pet-page-heading">
-                      <span className="eyebrow">OUR COZY LITTLE ROOM</span>
-                      <h2>{pet?.name}的小屋</h2>
-                      <p>在这里，慢慢长大就很好。</p>
-                    </div>
-                    <span className="pet-level">
-                      Lv.{Math.floor((pet?.exp || 0) / 80) + 1} ·{" "}
-                      {pet?.exp || 0} 点共同回忆
-                    </span>
-                  </div>
-                  <section className="card">
-                    <h2>今天，怎么陪陪它？</h2>
+                pet ? <PetRoom pet={pet} day={day} effect={petEffect}
+                  members={memberAvatars.map((m,i)=>({name:m.name,id:spaceMembers?.[i]}))}
+                  disabled={busy || readOnly}
+                  interact={a=>run(async () => {
+                    await service.interact(a);
+                    petFeedback(a);
+                  })}
+                  status={<section className="card"><h3>{pet.exp} 点共同回忆</h3>
                     <div className="pet-stats">
                       {[
                         [pet?.hunger, "吃饱饱"],
@@ -2202,30 +2183,8 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                         </div>
                       ))}
                     </div>
-                    <div className="pet-action-grid">
-                      {Object.entries(petActionLabels).map(([a, name]) => (
-                        <button
-                          className="secondary"
-                          key={a}
-                          disabled={busy || readOnly}
-                          onClick={() =>
-                            run(async () => {
-                              await service.interact(a);
-                              petFeedback(a);
-                            }, `${pet?.name}很喜欢你的陪伴`)
-                          }
-                        >
-                          {a === "feed"
-                            ? "🥕"
-                            : a === "pat"
-                              ? "☁"
-                              : a === "play"
-                                ? "🎾"
-                                : "☾"}{" "}
-                          {name}
-                        </button>
-                      ))}
-                    </div>
+                  </section>}
+                  room={<section className="card">
                     <Field label="给小伙伴起个名字">
                       <form
                         className="inline-form"
@@ -2319,7 +2278,8 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                     <p className="soft-note">
                       不来照顾也不会扣分，小伙伴会一直等你。
                     </p>
-                  </section>
+                  </section>}
+                  history={
                   <section className="card pet-history">
                     <h3>陪伴的痕迹</h3>
                     <p className="fineprint">
@@ -2341,7 +2301,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                       <p className="muted">第一份陪伴，等你轻轻留下。</p>
                     )}
                   </section>
-                </div>
+                  } /> : <p>小伙伴还没有安家</p>
               )}
               {["question", "quiz", "truth"].includes(section) && (
                 <QuestionRoom
