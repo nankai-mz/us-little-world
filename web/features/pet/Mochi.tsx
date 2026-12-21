@@ -9,9 +9,11 @@ const replies = {
 };
 type Touch = keyof typeof replies;
 type Press = {id:number; x:number; y:number; part:Touch; side:string; held:boolean};
-type Props = {name:string; lit:number; effect:string; message:string};
+type Props = {name:string; lit:number; effect:string; message:string; doll:boolean; yaw:number; rotate:(a:number)=>void};
 
-export function Mochi({name, lit, effect, message}: Props) {
+export function Mochi({name, lit, effect, message,doll,yaw,rotate}: Props) {
+  const initialAngle=useRef(0);
+  useEffect(()=>motion.current?.redraw(),[yaw]);
   const press = useRef<Press | null>(null);
   const hold = useRef<number | undefined>(undefined);
   const reset = useRef<number | undefined>(undefined);
@@ -69,6 +71,7 @@ export function Mochi({name, lit, effect, message}: Props) {
       break;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
+    initialAngle.current=yaw;
     motion.current?.contact(x,y,e.pressure);
     press.current = {id:e.pointerId, x:e.clientX, y:e.clientY, part, side, held:false};
     hold.current = window.setTimeout(()=>{
@@ -84,6 +87,12 @@ export function Mochi({name, lit, effect, message}: Props) {
     const dx = e.clientX-start.x;
     if (Math.abs(e.clientY-start.y)>20) return cancel();
     const rect=e.currentTarget.getBoundingClientRect();
+    if(doll && Math.abs(dx)>10){
+      window.clearTimeout(hold.current);
+      start.held=true;
+      rotate(initialAngle.current+dx*2*Math.PI/rect.width);
+      return;
+    }
     motion.current?.contact((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,e.pressure);
     if (!start.held && Math.abs(dx)>22) {
       window.clearTimeout(hold.current);
@@ -96,6 +105,7 @@ export function Mochi({name, lit, effect, message}: Props) {
   useEffect(()=>motion.current?.play(action),[action,reaction?.seq]);
   return <>
     <button ref={root} type="button" className="mochi-pet" aria-label={name+"，轻触摸摸，长按抱抱"}
+      data-look={doll?"doll":"rabbit"} data-yaw={yaw}
       data-action={action} data-side={reaction?.side} onPointerDown={begin} onPointerMove={move}
       onPointerCancel={cancel} onLostPointerCapture={cancel}
       onPointerUp={e=>{

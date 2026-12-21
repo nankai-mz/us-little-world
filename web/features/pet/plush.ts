@@ -64,7 +64,10 @@ export function plushMotion(root: HTMLButtonElement) {
   let rabbit:ReturnType<typeof import("./rabbit3d").mountRabbit>;
   let disposed=false;
   const glCanvas=root.querySelector<HTMLCanvasElement>(".mochi-gl");
-  if(glCanvas) void import("./rabbit3d").then(({mountRabbit})=>{
+  const mount = root.dataset.look==="doll"
+    ? import("./doll3d").then(m=>m.mountDoll)
+    : import("./rabbit3d").then(m=>m.mountRabbit);
+  if(glCanvas) void mount.then(mountRabbit=>{
     if(disposed) return;
     rabbit=mountRabbit(glCanvas,root);
     wake();
@@ -136,6 +139,7 @@ export function plushMotion(root: HTMLButtonElement) {
   document.addEventListener("visibilitychange",syncIdle);
   reduced.addEventListener("change",syncIdle);
   return {
+    redraw:wake,
     contact(x:number,y:number,pressure:number) {
       px=Math.max(15,Math.min(185,(x-.1)*250));
       py=Math.max(15,Math.min(185,(y-.23)*282));

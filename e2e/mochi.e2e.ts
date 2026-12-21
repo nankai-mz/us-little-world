@@ -28,6 +28,22 @@ test("糯米的局部触摸不扣次数，四种养成动作单独计数", async
     await page.locator(".pet-illustration").click();
     const room = page.locator(".mochi");
     const pet = room.locator(".mochi-pet");
+    if(process.env.MOCHI_3D){
+      await expect(pet).toHaveAttribute("data-three","ready",{timeout:15000});
+      for(const view of ["正面","右侧","背面","左侧"]){
+        const control=room.getByRole("button",{name:view,exact:true});
+        await control.click();
+        await expect(control).toHaveAttribute("aria-pressed","true");
+      }
+      const rect=(await pet.boundingBox())!;
+      const start=await pet.getAttribute("data-yaw");
+      await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+      await page.mouse.down();
+      await page.mouse.move(rect.x+rect.width*.75,rect.y+rect.height/2,{steps:5});
+      await page.mouse.up();
+      await expect(pet).not.toHaveAttribute("data-yaw",start!);
+    }
+    await room.getByRole("button",{name:"换回小兔"}).click();
     if(process.env.MOCHI_3D) await expect(pet).toHaveAttribute("data-three","ready",{timeout:15000});
     await room.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
     await room.screenshot({path:info.outputPath("idle.png")});
