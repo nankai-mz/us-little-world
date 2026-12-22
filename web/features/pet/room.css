@@ -1,5 +1,6 @@
 .pet-illustration > img.mochi-preview {
-  background: url(/assets/mochi-room.png) center/cover;
+  background: radial-gradient(ellipse at 50% 86%,#fffdf5 0 16%,transparent 18%),
+    radial-gradient(ellipse at 45% 46%,#fffdf4,#f7e6cb 60%,#d8b997);
   padding: 34px 0 24px;
   border-radius: 20px;
 }

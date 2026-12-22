@@ -1,5 +1,5 @@
 // Stable roots keep the nap from sparkling when a new expression mounts.
-const fibers = Array.from({length: 1300}, (_, i) => {
+const makeFibers = () => Array.from({length: 1300}, (_, i) => {
   const angle = i * 2.399963 + .026*Math.sin(i*53);
   const r = Math.sqrt((i + .5) / 1300);
   const x = Math.cos(angle) * r, y = Math.sin(angle) * r;
@@ -10,6 +10,7 @@ const fibers = Array.from({length: 1300}, (_, i) => {
 
 function brush(canvas: HTMLCanvasElement, time:number, lean:number, speed:number,
   force:number, px:number, py:number, lift:number, gather:number, wave:number) {
+  const fibers = rabbitFibers ??= makeFibers();
   const c = canvas.getContext("2d");
   if (!c) return;
   c.setTransform(canvas.width/200,0,0,canvas.height/200,0,0);
@@ -58,24 +59,38 @@ function brush(canvas: HTMLCanvasElement, time:number, lean:number, speed:number
   }
 }
 
+let rabbitFibers: ReturnType<typeof makeFibers> | undefined;
 // Independent damped springs for compression and sideways weight transfer.
 export function plushMotion(root: HTMLButtonElement) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let rabbit:ReturnType<typeof import("./rabbit3d").mountRabbit>;
   let disposed=false;
   const glCanvas=root.querySelector<HTMLCanvasElement>(".mochi-gl");
-  const mount = root.dataset.look==="doll"
+  const doll = root.dataset.look==="doll";
+  const mount = doll
     ? import("./doll3d").then(m=>m.mountDoll)
     : import("./rabbit3d").then(m=>m.mountRabbit);
-  if(glCanvas) void mount.then(mountRabbit=>{
+  if(glCanvas) void mount.then(async mountRabbit=>{
+    // Allow the preview to paint before synchronous geometry construction.
+    if(doll) {
+      const preview=root.querySelector<HTMLImageElement>(".mochi-poster");
+      if(preview) await Promise.race([
+        preview.decode().catch(()=>{}),
+        new Promise(resolve=>setTimeout(resolve,250)),
+      ]);
+      await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+    }
     if(disposed) return;
-    rabbit=mountRabbit(glCanvas,root);
+    rabbit=mountRabbit(glCanvas,root,wake);
     wake();
-  }).catch(()=>{delete root.dataset.three});
+  }).catch(()=>{if(!disposed) delete root.dataset.three});
   let frame=0, last=0, start=0, action="", nextFrame=0;
   let force=0, velocity=0, target=0, lean=0, turn=0, goal=0;
   let px=100,py=100;
-  const css = (key:string,n:number) => root.style.setProperty("--"+key,n.toFixed(4));
+  const css = (key:string,n:number) => {
+    const value=n.toFixed(4);
+    if(root.style.getPropertyValue("--"+key)!==value) root.style.setProperty("--"+key,value);
+  };
   function update(now:number) {
     frame=0;
     if(rabbit && now<nextFrame-1){
@@ -104,7 +119,6 @@ export function plushMotion(root: HTMLButtonElement) {
     css("lean",lean);
     css("lift",reduced.matches ? 0 : lift);
     css("lag",turn*.09);
-    const canvas=root.querySelector("canvas");
     const moving = active && !reduced.matches;
     const gather = action==="hug" && !reduced.matches
       ? Math.min(1,elapsed/330)
@@ -113,21 +127,27 @@ export function plushMotion(root: HTMLButtonElement) {
     const wave = moving && (action==="play" || action==="belly") && elapsed<1260
       ? Math.sin(Math.PI*elapsed/420)**2 : 0;
     rabbit?.draw(reduced.matches?0:now,action,reduced.matches?0:elapsed,lean,force,reduced.matches?0:lift,gather,wave,px,py,turn);
-    if(canvas && !root.dataset.three) brush(canvas,now,lean,turn*.11,Math.max(0,force),px,py,reduced.matches?0:lift,gather,wave);
+    if(!doll && !root.dataset.three) {
+      const canvas=root.querySelector<HTMLCanvasElement>(".bun-body canvas");
+      if(canvas) brush(canvas,now,lean,turn*.11,Math.max(0,force),px,py,reduced.matches?0:lift,gather,wave);
+    }
     const settling=Math.abs(velocity)+Math.abs(force-target)+Math.abs(turn)+Math.abs(goal-lean);
     if(!reduced.matches && (active || settling>.008)) frame=requestAnimationFrame(update);
   }
   function wake() {
-    if(frame) return;
+    if(frame || disposed || document.hidden || !onScreen) return;
     last=performance.now()-16;
     frame=requestAnimationFrame(update);
   }
-  reduced.addEventListener("change",wake);
   let idleTimer:number|undefined;
   let onScreen=false;
   function syncIdle(){
     window.clearInterval(idleTimer);
-    if(!onScreen || document.hidden) return;
+    if(!onScreen || document.hidden) {
+      cancelAnimationFrame(frame);
+      frame=0;
+      return;
+    }
     wake();
     if(!reduced.matches) idleTimer=window.setInterval(()=>{if(rabbit && !frame) wake()},80);
   }
@@ -167,7 +187,6 @@ export function plushMotion(root: HTMLButtonElement) {
       window.clearInterval(idleTimer);
       rabbit?.destroy();
       cancelAnimationFrame(frame);
-      reduced.removeEventListener("change",wake);
     },
   };
 }

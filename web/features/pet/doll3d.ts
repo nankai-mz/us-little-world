@@ -157,20 +157,20 @@ function flyaways(surface:T.BufferGeometry,seed:number){
   return mesh;
 }
 
-export function buildDoll(animated=false){
+export function buildDoll(animated=false,compact=false){
   const model=new T.Group();model.name="Cream kitten";
   const head=group(model,"Head",0,338,0);
   const materials=new Map<number,T.MeshPhysicalMaterial>();
-  const unit=new T.SphereGeometry(1,24,16);
-  const small=new T.SphereGeometry(1,14,10);
+  const unit=new T.SphereGeometry(1,compact?20:24,compact?14:16);
+  const small=new T.SphereGeometry(1,compact?12:14,compact?8:10);
   function textile(silk:boolean){
-    const size=silk?512:1024,tex=document.createElement("canvas");
+    const size=silk||compact?512:1024,tex=document.createElement("canvas");
     tex.width=tex.height=size;
     const c=tex.getContext("2d")!;
     c.fillStyle="#fff";c.fillRect(0,0,size,size);
     let seed=96;
     const rand=()=> (seed=seed*16807%2147483647)/2147483647;
-    for(let i=0;i<(silk?4450:155000);i++){
+    for(let i=0;i<(silk?4450:compact?38750:155000);i++){
       const x=rand()*size,y=rand()*size;
       c.strokeStyle=silk?"#a4564913":"#c29b9118";
       c.lineWidth=silk?rand()*.61+.23:1.2;
@@ -185,6 +185,10 @@ export function buildDoll(animated=false){
       }
     }
     const texture=new T.CanvasTexture(tex);texture.colorSpace=T.SRGBColorSpace;
+    if(compact && !silk){
+      texture.wrapS=texture.wrapT=T.MirroredRepeatWrapping;
+      texture.repeat.set(2,2);
+    }
     return texture;
   }
   // Tileable fiber slopes keep fine texture in the highlights. Mipmaps
@@ -657,7 +661,7 @@ export function buildDoll(animated=false){
         tri.forEach((a,j)=>a.fromBufferAttribute(positions,ids[j]));
         const area=edge.subVectors(tri[1],tri[0]).cross(ac.subVectors(tri[2],tri[0])).length()*.5;
         const longPile=part.material===materials.get(pile);
-        const count=Math.floor(area*(longPile?.074:.012)+random());
+        const count=Math.floor(area*(longPile?.074:.012)*(compact?.78:1)+random());
         for(let j=0;j<count;j++){
           const u=Math.sqrt(random()),w=random()*u;
           p.copy(tri[0]).multiplyScalar(1-u).addScaledVector(tri[1],u-w).addScaledVector(tri[2],w);
@@ -703,14 +707,15 @@ export function buildDoll(animated=false){
   return {model,head,arms,feet,tails,face,expressions,fleece,silk,napMap,tuftMap,updateCloth};
 }
 
-export function mountDoll(canvas:HTMLCanvasElement, root:HTMLButtonElement){
+export function mountDoll(canvas:HTMLCanvasElement, root:HTMLButtonElement, redraw=()=>{}){
   const context=canvas.getContext("webgl2",{alpha:true,antialias:true});
   if(!context)return;
   const renderer=new T.WebGLRenderer({canvas,context,alpha:true,antialias:true});
   const scene=new T.Scene();
   const camera=new T.OrthographicCamera(-366,366,366,-366,1,2400);
   camera.position.set(0,322,1400);
-  const {model,head,arms,feet,tails,face,expressions,fleece,silk,napMap,tuftMap,updateCloth}=buildDoll(true);
+  const compact=matchMedia("(max-width: 700px), (pointer: coarse)").matches;
+  const {model,head,arms,feet,tails,face,expressions,fleece,silk,napMap,tuftMap,updateCloth}=buildDoll(true,compact);
   scene.add(model);
 
   const updateContact=movingContact(model,head,arms,tails,feet);
@@ -719,22 +724,43 @@ export function mountDoll(canvas:HTMLCanvasElement, root:HTMLButtonElement){
   light.target.position.y=330;
   light.castShadow=true;
   Object.assign(light.shadow.camera,{left:-420,right:420,top:420,bottom:-420,near:1,far:1800});
-  light.shadow.mapSize.set(512,512);light.shadow.intensity=.17;light.shadow.normalBias=2;
+  const shadowSize=compact?384:512;
+  light.shadow.mapSize.set(shadowSize,shadowSize);light.shadow.intensity=.17;light.shadow.normalBias=2;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   const rim=new T.DirectionalLight(0xfff5eb,1.78);rim.position.set(2,3,-4);
   const bounce=new T.PointLight(0xffe9d8,107000,1250,2);
   bounce.position.set(275,-145,360);
   scene.add(light,light.target,rim,bounce,new T.HemisphereLight(0xfffaff,0xffedf1,2.37));
-  const resize=()=>{const n=Math.min(800,Math.max(448,Math.round(root.clientWidth*devicePixelRatio)));renderer.setSize(n,n,false)};
+  // Measure only continuous animation frames. Idle wakeups and initial shader
+  // compilation should never trigger a permanent resolution drop.
+  let budget=compact?(navigator.hardwareConcurrency<=4?512:640):800;
+  let lastDraw=0,slow=0,samples=0;
+  const resize=()=>{
+    const n=Math.min(budget,Math.max(448,Math.round(root.clientWidth*devicePixelRatio)));
+    if(canvas.width!==n) renderer.setSize(n,n,false);
+  };
   resize();
-  const observer=new ResizeObserver(resize);observer.observe(root);
-  let visible=true;
-  const view=new IntersectionObserver(([e])=>{visible=e.isIntersecting});view.observe(root);
-  const lost=()=>{delete root.dataset.three;visible=false};
+  const observer=new ResizeObserver(()=>{
+    const previous=canvas.width;
+    resize();
+    if(previous!==canvas.width) redraw();
+  });
+  observer.observe(root);
+  const lost=()=>{delete root.dataset.three};
   canvas.addEventListener("webglcontextlost",lost);
+  canvas.addEventListener("webglcontextrestored",redraw);
   return {
     draw(now:number,action:string,elapsed:number,lean:number,force:number,lift:number,gather:number,wave:number,_px:number,_py:number,turn:number,contact=true){
-      if(!visible||document.hidden||context.isContextLost())return;
+      if(document.hidden||context.isContextLost())return;
+      const gap=now-lastDraw;
+      if(compact && budget>448 && lastDraw && gap>0 && gap<75){
+        if(gap>28)slow++;
+        if(++samples===24){
+          if(slow>=12){budget=Math.max(448,budget-96);resize()}
+          samples=slow=0;
+        }
+      }else samples=slow=0;
+      lastDraw=now;
       const t=now/1000;
       model.rotation.y=Number(root.dataset.yaw??-.16);
       camera.position.y=328+lift*15;
@@ -755,10 +781,12 @@ export function mountDoll(canvas:HTMLCanvasElement, root:HTMLButtonElement){
       }
       updateCloth(gather,lift,force,wave);
       updateContact(contact);
-      renderer.render(scene,camera);root.dataset.three="ready";
+      renderer.render(scene,camera);
+      if(!context.isContextLost() && root.dataset.three!=="ready")root.dataset.three="ready";
     },
     destroy(){
-      view.disconnect();observer.disconnect();canvas.removeEventListener("webglcontextlost",lost);
+      observer.disconnect();canvas.removeEventListener("webglcontextlost",lost);
+      canvas.removeEventListener("webglcontextrestored",redraw);
       model.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();o.material.dispose()}});
       expressions.forEach(m=>m.dispose());fleece.dispose();silk.dispose();napMap.dispose();tuftMap.dispose();
       light.shadow.dispose();renderer.dispose();delete root.dataset.three;

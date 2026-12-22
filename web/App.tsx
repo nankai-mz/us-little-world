@@ -1,4 +1,5 @@
 import { PetRoom } from "./features/pet/PetRoom";
+import { dollPreview, warmDoll } from "./features/pet/dollPreview";
 import {
   lazy,
   Suspense,
@@ -1430,11 +1431,12 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                   </div>
                   <button type="button"
                     className="pet-illustration"
+                    onPointerDown={warmDoll} onFocus={warmDoll}
                     onClick={() => go("interaction", "pet")}
+                    aria-label={`打开${pet?.name || "糯米"}的小屋`}
                   >
                     <img
-                    aria-label={`打开${pet?.name || "糯米"}的小屋`}
-                      className="mochi-preview" src="/assets/mochi.png"
+                      className="mochi-preview" src={dollPreview}
                       alt=""
                     />
                     <span className="pet-speech">

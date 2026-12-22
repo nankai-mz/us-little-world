@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import "./mochi.css";
 import { plushMotion } from "./plush";
+import { dollPreview } from "./dollPreview";
 
 const replies = {
   ear: "耳朵有点痒！", cheek: "偷偷眨个眼～", paw: "和你击掌！",
@@ -116,6 +117,7 @@ export function Mochi({name, lit, effect, message,doll,yaw,rotate}: Props) {
       }}
       onClick={e=>{if (e.detail===0) respond("head")}}
       onContextMenu={e=>e.preventDefault()}>
+      {doll ? <img className="mochi-poster" src={dollPreview} alt="" draggable={false} /> :
       <span className="bun" aria-hidden key={reaction?.seq ?? effect}>
         {["left","right"].map(side=><span key={side} className={"bun-side "+side}>
           <i className="bun-ear" data-part="ear"/><i className="bun-foot" data-part="foot"/>
@@ -125,7 +127,7 @@ export function Mochi({name, lit, effect, message,doll,yaw,rotate}: Props) {
         <i className="bun-body"><canvas width={500} height={500}/></i><i className="bun-mouth"/>
         {action==="feed" && <span className="bun-treat mochi-icon feed" />}
         {action==="sleep" && <span className="bun-dream">z Z</span>}
-      </span>
+      </span>}
       <canvas className="mochi-gl" aria-hidden />
       <b aria-hidden data-lit={lit}>♥</b>
     </button>

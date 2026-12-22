@@ -25,11 +25,40 @@ test("糯米的局部触摸不扣次数，四种养成动作单独计数", async
     });
     await page.goto(server.resolvedUrls!.local[0],{waitUntil:"domcontentloaded",timeout:30000});
     await page.getByText("逛逛示例小世界").click();
+    const preview=page.locator(".mochi-preview");
+    await expect(preview).toHaveAttribute("src",/mochi-doll.*\.webp/);
+    const src=await preview.getAttribute("src");
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve});
+    await page.route("**/doll3d.ts*",async route=>{await gate;await route.continue()});
     await page.locator(".pet-illustration").click();
     const room = page.locator(".mochi");
     const pet = room.locator(".mochi-pet");
+    const poster=pet.locator(".mochi-poster");
+    try {
+      await expect(poster).toHaveAttribute("src",src!);
+      await expect(poster).toBeVisible();
+      await expect.poll(()=>poster.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      await expect(pet.locator(".bun")).toHaveCount(0);
+      await room.screenshot({path:info.outputPath("preview.png")});
+    } finally { release() }
+    if(process.env.MOCHI_2D) {
+      await page.waitForLoadState("networkidle");
+      await expect(poster).toBeVisible();
+    }
     if(process.env.MOCHI_3D){
       await expect(pet).toHaveAttribute("data-three","ready",{timeout:15000});
+      await expect(poster).toBeHidden();
+      await expect(pet.locator(".mochi-gl")).toBeVisible();
+      await expect(pet.locator(".bun")).toHaveCount(0);
+      if(process.env.MOCHI_PHONE) expect(await pet.locator(".mochi-gl").evaluate(el=>(el as HTMLCanvasElement).width)).toBeLessThanOrEqual(640);
+      await room.screenshot({path:info.outputPath("doll.png")});
+      await page.emulateMedia({reducedMotion:"reduce"});
+      await page.setViewportSize({width:320,height:740});
+      await expect(pet.locator(".mochi-gl")).toBeVisible();
+      await expect(pet.locator(".bun")).toHaveCount(0);
+      await page.setViewportSize({width:375,height:812});
+      await page.emulateMedia({reducedMotion:"no-preference"});
       for(const view of ["正面","右侧","背面","左侧"]){
         const control=room.getByRole("button",{name:view,exact:true});
         await control.click();

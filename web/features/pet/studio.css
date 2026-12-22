@@ -21,3 +21,6 @@
 .studio .mochi-meter progress::-webkit-progress-value {background:linear-gradient(90deg,#ffbf4b,#ff783d)}
 .studio .mochi-actions {background:#fff9ef5c;border-color:#fff9ef99}
 .studio .mochi-gl {touch-action:pan-y}
+.mochi-poster {position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+[data-three=ready] .mochi-poster {visibility:hidden}
+.mochi-pet:active .mochi-poster {transform:scale(.98)}
