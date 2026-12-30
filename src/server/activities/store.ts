@@ -3,6 +3,7 @@ import type { RoomHeader, WorkHeader } from "../../features/play-core/protocol";
 import type { CipherRecord } from "../../core/types";
 
 export const collections = {
+  invitations: "play_invitations",
   rooms: "play_rooms",
   operations: "play_ops",
   receipts: "play_receipts",

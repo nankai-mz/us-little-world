@@ -1,7 +1,7 @@
 import { authorizedDevice } from "../api";
 import type { Device, Space } from "../../core/types";
 import {
-  PLAY_PROTOCOL, playActions, playRetention, type ActivityMode, type OperationReceipt, type OpHeader,
+  PLAY_PROTOCOL, playActions, playRetention, type ActivityMode, type PlayInvitation, type OperationReceipt, type OpHeader,
   type PlayStage, type RoomCheckpoint, type RoomHeader, type RoomPage, type Seat, type StoredOperation,
 } from "../../features/play-core/protocol";
 import { collections, sequenceKey, type PlayTransaction } from "./store";
@@ -65,12 +65,64 @@ function publicHeader({ bytes: _bytes, ...room }: StoredRoom): RoomHeader {
   return room;
 }
 
+// A space has exactly two seats and one live invitation. Only encrypted seeds are stored.
+// Expired / superseded offers are never actionable and cannot use up the room quota.
+async function currentInvite(tx: PlayTransaction, access: PlayAccess, now: number, stages: ReadonlySet<string>) {
+  const offer: PlayInvitation | null = await tx.get(collections.invitations, access.space.id);
+  const { space } = access;
+  if (!offer || offer.expiresAt <= now || offer.room.spaceId !== space.id || offer.room.keyVersion !== space.keyVersion ||
+    !stages.has(offer.room.stage) || !space.members.includes(offer.sender) || !space.members.includes(offer.recipient) ||
+    (offer.room.mode === "realtime" && !stages.has("shared_canvas"))) return null;
+  if (offer.existing || offer.state === "accepted") {
+    const room = await tx.get(collections.rooms, offer.room.id);
+    if (!visible(room, access, now, stages) || room.status === "completed") return null;
+  }
+  return offer;
+}
+
+async function respond(tx: PlayTransaction, access: PlayAccess, input: Record<string, unknown>, now: number, stages: ReadonlySet<string>) {
+  const { space, device } = access;
+  const offer = await currentInvite(tx, access, now, stages);
+  check(offer && offer.id === playId(input.inviteId), "INVITE_EXPIRED", "这次邀请已失效，重新约一局吧");
+  const state = input.state;
+  check(state === "accepted" || state === "declined" || state === "cancelled", "INVALID_REQUEST", "无法识别这个回应");
+  check((state === "cancelled" ? offer.sender : offer.recipient) === device.userId, "MEMBER_REQUIRED", "只能处理自己的邀请");
+  if (state === offer.state) return offer;
+  check(offer.state === "pending", "INVITE_EXPIRED", "这次邀请已经处理过了");
+  if (state === "accepted") {
+    const id = offer.room.id;
+    let stored: StoredRoom;
+    if (offer.existing) {
+      stored = await authorizedRoom(tx, id, access, now, stages);
+      check(stored.keyVersion === space.keyVersion && stored.status !== "completed", "ROOM_UNAVAILABLE", "这一局已结束");
+      if (stored.status === "waiting") {
+        stored = { ...stored, ready: [0, 1], status: "active", updatedAt: now, revision: stored.revision + 1 };
+        await tx.put(collections.rooms, id, stored);
+      }
+    } else {
+      await authorizedDevice(tx, offer.room.seedDeviceId, offer.sender, space.id);
+      check(!await tx.get(collections.rooms, id) && !await tx.get(collections.deleted, "room:" + id),
+        "ALREADY_EXISTS", "这一局已存在");
+      check(tx.rooms(space.id, "", now, maxRooms).length < maxRooms, "ROOM_LIMIT", "房间数量达到上限");
+      stored = { ...offer.room, direct: true, ready: [0, 1], status: "active", createdAt: now, updatedAt: now,
+        bytes: offer.room.seed.ciphertext.length };
+      await tx.put(collections.rooms, id, stored);
+    }
+    offer.room = publicHeader(stored);
+  }
+  const result: PlayInvitation = { ...offer, state, expiresAt: now + 120000 };
+  await tx.put(collections.invitations, space.id, result);
+  return result;
+}
+
 export async function rooms(
   tx: PlayTransaction, access: PlayAccess, action: string, input: Record<string, unknown>, now: number,
   stages: ReadonlySet<string>, hash: (value: string) => string,
 ) {
   const { space, device } = access;
   check(space.members.length === 2, "PAIR_REQUIRED", "两位成员配对后即可开始活动");
+  if (action === playActions.inbox) return currentInvite(tx, access, now, stages);
+  if (action === playActions.respond) return respond(tx, access, input, now, stages);
   if (action === playActions.list) {
     const after = input.after === undefined ? "" : playId(input.after);
     const rows = tx.rooms(space.id, after, now, maxRooms + 1) as StoredRoom[];
@@ -78,7 +130,25 @@ export async function rooms(
     return { items: page.map(publicHeader), next: page.length === 24 ? page.at(-1)!.id : null };
   }
   const id = playId(input.roomId);
-  if (action === playActions.create) {
+  const inviting = action === playActions.invite;
+  const inviteId = inviting ? playId(input.inviteId) : "";
+  const send = async (room: StoredRoom, existing: boolean) => {
+    const invitation: PlayInvitation = { id: inviteId, sender: device.userId,
+      recipient: space.members.find(member => member !== device.userId)!, state: "pending",
+      expiresAt: now + 5 * 60000, room: publicHeader(room), existing };
+    await tx.put(collections.invitations, space.id, invitation);
+    return invitation;
+  };
+  if (inviting) {
+    const current = await currentInvite(tx, access, now, stages);
+    if (current?.id === inviteId || current?.state === "pending") return current;
+    if (input.existing === true) {
+      const room = await authorizedRoom(tx, id, access, now, stages);
+      check(room.keyVersion === space.keyVersion && room.status !== "completed", "ROOM_UNAVAILABLE", "这一局无法再邀请");
+      return send(room, true);
+    }
+  }
+  if (action === playActions.create || inviting) {
     const stage = input.stage as PlayStage;
     const mode = input.mode as ActivityMode;
     check(stages.has(stage), "FEATURE_DISABLED", "该活动目前未开放");
@@ -88,6 +158,7 @@ export async function rooms(
     const seed = cipher(input.seed, space.keyVersion, 24000);
     const existing: StoredRoom | null = await tx.get(collections.rooms, id);
     if (existing) {
+      check(!inviting, "ALREADY_EXISTS", "这一局已存在");
       check(visible(existing, access, now, stages) && existing.createdBy === device.userId &&
         existing.seedDeviceId === device.id && JSON.stringify(existing.seed) === JSON.stringify(seed),
       "ALREADY_EXISTS", "活动标识已使用");
@@ -105,6 +176,7 @@ export async function rooms(
       expiresAt: null,
       seedDeviceId: device.id, seed, bytes: seed.ciphertext.length,
     };
+    if (inviting) return send(room, false);
     await tx.put(collections.rooms, id, room);
     return publicHeader(room);
   }

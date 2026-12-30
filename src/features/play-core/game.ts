@@ -73,6 +73,7 @@ export function rebaseKey(game: PlayGame, command: GameCommand) {
 }
 
 export function canRebase(game: PlayGame, command: GameCommand) {
+  if (game.id === "g04" && (command.type === "scene.move" || command.type === "kitchen.warm" || command.type === "kitchen.use")) return true;
   // Their reducers verify a previous value or object version before applying a rebased edit.
   return rebaseKey(game, command) !== null || (game.id === "c21" && command.type === "sky.put" && command.previous !== undefined) ||
     (game.id === "c18" && command.type === "stars.move" && !!command.from) ||

@@ -204,8 +204,11 @@ it("网页双账号支持配对、换机、加密照片同步和在线快照恢�
         html.match(/class="mood-row"[\s\S]*?(?=<span class="mood-(?:sun|cloud)">)/g);
       const firstView = render(first, true);
       const secondView = render(second, false);
-      expect(firstView).toContain('class="avatar small a" aria-label="打开我的空间">臻');
-      expect(secondView).toContain('class="avatar small b" aria-label="打开我的空间">悦');
+      expect(firstView).toContain('class="avatar small a" aria-label="打开我的空间"');
+      expect(secondView).toContain('class="avatar small b" aria-label="打开我的空间"');
+      for (const view of [firstView, secondView]) {
+        expect(view).toMatch(/class="coast-duo"[^>]*><img[^>]*cat\.webp[^>]*><img[^>]*dog\.webp/);
+      }
       const firstMood = expect.stringMatching(/avatar a">臻.*有些累/);
       const secondMood = expect.stringMatching(/avatar b">悦.*很开心/);
       expect(moods(firstView)).toEqual([firstMood, secondMood]);

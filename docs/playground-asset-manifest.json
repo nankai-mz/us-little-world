@@ -3,8 +3,8 @@
   "assets": [
     {
       "id": "playground-controls-and-worlds",
-      "version": "1",
-      "sources": ["web/features/playground/playground.css"],
+      "version": "2",
+      "sources": ["web/features/playground/playground.css", "web/features/playground/coast-play.css", "web/styles/coast.css"],
       "license": "项目内原创",
       "selfMade": true,
       "dimensions": null,
@@ -12,6 +12,102 @@
       "adaptation": "响应式布局，支持减少动效",
       "origin": "项目原创 CSS",
       "content": "棋盘、拼图、房间、厨房、迷宫、星际镜头、等距星球地块与二维网格、作品馆"
+    },
+    {
+      "id": "coast-kitchen",
+      "version": "1",
+      "sources": ["web/assets/coast/kitchen.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 1150, "height": 767 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "厨房邀请、等待与操作区"
+    },
+    {
+      "id": "coast-served",
+      "version": "1",
+      "sources": ["web/assets/coast/served.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 1040, "height": 585 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "清炒蘑菇完成后的双人击掌"
+    },
+    {
+      "id": "coast-cat",
+      "version": "1",
+      "sources": ["web/assets/coast/cat.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 224, "height": 224 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "第一位成员的白猫头像"
+    },
+    {
+      "id": "coast-dog",
+      "version": "1",
+      "sources": ["web/assets/coast/dog.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 224, "height": 224 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "第二位成员的小狗头像"
+    },
+    {
+      "id": "coast-horizon",
+      "version": "1",
+      "sources": ["web/assets/coast/horizon.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 1160, "height": 464 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "作品馆和收藏册空页"
+    },
+    {
+      "id": "coast-breeze",
+      "version": "1",
+      "sources": ["web/assets/coast/breeze.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 1280, "height": 720 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "今天的默认封面"
+    },
+    {
+      "id": "coast-hammock",
+      "version": "1",
+      "sources": ["web/assets/coast/hammock.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 1180, "height": 664 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "个人空间和访客体验"
+    },
+    {
+      "id": "coast-coast",
+      "version": "1",
+      "sources": ["web/assets/coast/coast.webp"],
+      "license": "项目自制插画",
+      "selfMade": true,
+      "dimensions": { "width": 1254, "height": 1254 },
+      "transparent": false,
+      "adaptation": "WebP，等比缩放与按容器裁切",
+      "origin": "内置 ImageGen，提示词见 docs/experience-20261230/README.md",
+      "content": "成员登录"
     },
     {
       "id": "playground-levels",

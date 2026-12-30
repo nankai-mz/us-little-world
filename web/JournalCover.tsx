@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { gsap } from "gsap";
-import { ArrowRight, Camera, ImagePlus, LockKeyhole, RotateCcw, Ticket } from "lucide-react";
+import { Signature } from "./Coast";
+import coast from "./assets/coast/coast.webp";
+import { ArrowRight, Camera, ImagePlus, RotateCcw, Ticket } from "lucide-react";
 import { dateLabel } from "../src/core/date";
 import { canReplyToPhoto } from "../src/core/keepsakes";
 import type { UsService } from "../src/core/service";
@@ -16,13 +18,8 @@ export function CoverCredits() {
 }
 
 export function WelcomeCover() {
-  return <section className="journal-jacket" aria-label="双人生活收集册封面" data-enter>
-    <div className="jacket-brand"><b>Us<span>.</span></b><span>我们的小世界</span></div>
-    <div className="jacket-page">
-      <div className="jacket-print"><img src="/assets/journal-flower.jpg" alt="绿叶间盛开的一朵橘色花" fetchPriority="high" width="640" height="427" /></div>
-      <h1>两个人的<br/><em>生活收集册</em></h1>
-    </div>
-    <div className="jacket-footer"><span><LockKeyhole size={14}/> 双人私密手账</span><CoverCredits/></div>
+  return <section className="coast-landscape" aria-label="双人生活收集册封面">
+    <img src={coast} fetchPriority="high" alt="海边并肩坐着的小猫和小狗" /><Signature />
   </section>;
 }
 
@@ -54,6 +51,8 @@ function PhotoCard({ front, back, label, reduced }: { front: ReactNode; back: Re
   </button>;
 }
 
+import breeze from "./assets/coast/breeze.webp";
+
 export function JournalCover({ day, shared, dates, service, reduced, readOnly, open, compose }: {
   day: string; shared: Entry[]; dates: Entry[]; service: UsService; reduced: boolean; readOnly: boolean;
   open: (entry: Entry) => void; compose: () => void;
@@ -72,7 +71,7 @@ export function JournalCover({ day, shared, dates, service, reduced, readOnly, o
   return <section className="journal-cover" data-enter aria-label="今天的封面">
     <div className="journal-lead">
       <p className="journal-kicker">{appointment ? <Ticket size={16}/> : <Camera size={16}/>} {kind}</p>
-      <h1>{title || <>今天，<br/>想给你<em>看这张。</em></>}</h1>
+      <h1>{title || "一起吹海风"}</h1>
       <p className="journal-deck">{waiting ? "翻到相纸的另一面，接上你此刻看到的画面。" : body}</p>
       <button type="button" className="primary journal-cta" disabled={!photo && !appointment && readOnly}
         onClick={() => photo ? open(photo) : appointment ? open(appointment) : compose()}>
@@ -82,7 +81,7 @@ export function JournalCover({ day, shared, dates, service, reduced, readOnly, o
     <div className="journal-stage">
       <PhotoCard key={photo?.id ?? (appointment ? appointment.id : "cover")} reduced={reduced} label="翻看封面背面"
         front={picture ? <SharedMemoryPhoto photo={picture} service={service} title={title}/> :
-          <img src={appointment ? "/assets/journal-lake.jpg" : "/assets/journal-flower.jpg"} alt={appointment ? "湖畔楼阁的封面摄影" : "橘色花朵的封面摄影"} width="640" height="427"/>}
+          <img src={appointment ? "/assets/journal-lake.jpg" : breeze} alt={appointment ? "湖畔楼阁的封面摄影" : "海岸边并排的两辆自行车，车篮里开满了小雏菊"} width="640" height="427"/>}
         back={<><span className="print-date">{dateLabel(date)}</span><strong>{title || "留给今天的你"}</strong><span>{body}</span></>}/>
     </div>
   </section>;

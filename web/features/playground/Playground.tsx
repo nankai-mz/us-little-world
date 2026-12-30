@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Gamepad2, House, Palette } from "lucide-react";
+import {
+  ArrowLeft, ArrowRight, BookOpen, Gamepad2, House, Palette, Brush, Puzzle, MessagesSquare,
+  CookingPot, CircleDot, Speech, Smile, Blocks, Gift, CalendarHeart, KeyRound, Rocket, SunMoon,
+  Flower2, Paintbrush, PanelsTopLeft, Orbit, Stars, BookHeart, Music, CloudSun, Map as MapIcon, TreeDeciduous,
+} from "lucide-react";
 import { hashText } from "../../../src/core/crypto";
 import { spaceDay } from "../../../src/core/date";
+import { InviteButton } from "./Invitations";
+import kitchen from "../../assets/coast/kitchen.webp";
+import { petFor } from "../../Coast";
 import { QUESTION_BANK } from "../../../src/core/questions";
 import type { UsService } from "../../../src/core/service";
 import { AppError, type Entry } from "../../../src/core/types";
@@ -9,7 +16,7 @@ import { activities, activityIds, type ActivityId, type PlaySection } from "../.
 import { playActions, roomClock, type ActivityMode, type PlayStage, type WorkHeader } from "../../../src/features/play-core/protocol";
 import { archiveGame, withWorkCover, type WorkContent } from "../../../src/features/play-core/works";
 import { isMediaGame } from "../../../src/features/play-core/game";
-import { isSceneGame } from "../../../src/features/scene-core/scene";
+import { isSceneGame, startScene } from "../../../src/features/scene-core/scene";
 import { download } from "../../platform";
 import { playRoute, type PlayTarget } from "../../routes";
 import { AsyncGames, QuestionPicker } from "./AsyncGames";
@@ -24,9 +31,19 @@ import { PlayClient } from "./client";
 import { playError, useRoom } from "./useRoom";
 import { WorkCover } from "./WorkCover";
 import "./playground.css";
+import "./coast-play.css";
 
 type Navigate = (target?: PlayTarget) => void;
-type Context = { service: UsService; client: PlayClient; navigate: Navigate; openMemory: (entry: Entry) => void; reduceMotion?: boolean };
+type Context = { addPhoto: () => void; solo?: boolean; service: UsService; client: PlayClient; navigate: Navigate; openMemory: (entry: Entry) => void; reduceMotion?: boolean };
+const activityIcons = {
+  g01: Brush, g02: Puzzle, g03: MessagesSquare, g04: CookingPot, g05: CircleDot, g06: Speech, g07: Smile, g08: Blocks,
+  g09: Gift, g10: CalendarHeart, g11: KeyRound, g12: Rocket, g13: SunMoon, g14: Flower2, c15: Paintbrush,
+  c16: PanelsTopLeft, c17: Orbit, c18: Stars, c19: BookHeart, c20: Music, c21: CloudSun, c22: MapIcon, w23: House, w24: TreeDeciduous,
+} as const;
+function ActivityMark({id}: {id: ActivityId}) {
+  const Icon = activityIcons[id];
+  return <span className="play-symbol" aria-hidden="true"><Icon size={23} strokeWidth={2}/></span>;
+}
 const areas = [
   { kind: "games", label: "小游戏屋", icon: Gamepad2, summary: "下一盘棋，猜一次对方的答案。" },
   { kind: "create", label: "创造工坊", icon: Palette, summary: "从一段故事开始，做一件共同作品。" },
@@ -77,24 +94,37 @@ function useRoomList(client: PlayClient) {
 
 function Recent({ client, navigate, activity }: Pick<Context, "client" | "navigate"> & { activity?: ActivityId }) {
   const { rooms, loading, error, retry } = useRoomList(client);
-  const visible = activity ? rooms.filter(({ seed }) => seed?.activityId === activity) : rooms;
+  const priority = (room: typeof rooms[number]["room"]) =>
+    room.status === "completed" ? 4 : room.status === "waiting" ? room.ready.includes(client.seat(room)) ? 2 : 0 :
+      room.status === "active" && room.turn === client.seat(room) ? 0 : room.status === "active" ? 1 : 3;
+  const visible = rooms.filter(({ seed }) => !activity || seed?.activityId === activity)
+    .sort((a, b) => priority(a.room) - priority(b.room));
+  const [all, setAll] = useState(false);
+  const count = activity ? 3 : 1;
+  if (!activity && !visible.length && !error) return null;
   return <section className="play-surface play-recent">
     <h3>{activity ? "这个玩法的房间" : "我的活动"}</h3>
     <ErrorText>{error}</ErrorText>
     {error && <button onClick={retry}>刷新活动</button>}
     {loading ? <p>正在同步房间…</p> : !visible.length ? <p>有进行中的活动时，可以从这里继续。</p> :
-      <ul>{visible.map(({ room, seed }) => <li key={room.id}>
+      <ul>{visible.slice(0, all ? undefined : count).map(({ room, seed }) => <li key={room.id}>
         <Link target={{ kind: "room", id: room.id }} navigate={navigate}>
           <strong>{seed?.title ?? "需要旧空间密钥的活动"}</strong>
-          <span>{room.turn !== null && room.status === "active" && client.seat(room) !== room.turn ? "等对方回合" : statusLabels[room.status]}
+          <span>{room.status === "waiting" && !room.ready.includes(client.seat(room)) ? "等你加入" :
+            room.turn !== null && room.status === "active" ? client.seat(room) === room.turn ? "轮到你了" : "等对方回合" : statusLabels[room.status]}
             <ArrowRight size={16} aria-hidden="true" /></span>
         </Link>
       </li>)}</ul>}
+    {visible.length > count && <button className="text-button" onClick={() => setAll(!all)}>{all ? "收起" : "查看全部活动"}</button>}
   </section>;
 }
 
 function ActivityHome({ context, id, stages }: { context: Context; id: ActivityId; stages: PlayStage[] }) {
   const game = activities[id];
+  const practice = context.solo && id === "g04";
+  const needsPhoto = (id === "g02" || id === "g10") && !context.service.active.some(({ data, visibility }) =>
+    visibility === "shared" && data.kind === "memory" && data.photos?.some(p => p.fileId) &&
+    (id !== "g10" || /^\d{4}(?:-\d{2}){1,2}$/.test(data.date)));
   const [title, setTitle] = useState("");
   const [choice, setChoice] = useState(id === "g03" ? QUESTION_BANK[0].text : "");
   const availableModes = (game.modes as readonly ActivityMode[]).filter((candidate) => candidate !== "realtime" || stages.includes("shared_canvas"));
@@ -113,11 +143,29 @@ function ActivityHome({ context, id, stages }: { context: Context; id: ActivityI
     finally { setBusy(false); }
   }
 
+  if (practice && stages.includes(game.stage)) {
+    return <div className="coast-room">
+      <Link navigate={context.navigate} className="play-back"><ArrowLeft size={18} />返回一起玩</Link>
+      <h2>双人厨房 · 练习</h2>
+      <ErrorText>{error}</ErrorText>
+      <SceneRoom {...context} roomId="practice" game={startScene("g04")} seat={0} practiceOnly disabled
+        portraits={context.service.space?.members.map(member => petFor(context.service, member))}
+        members={["小禾","小满"]} shared={[]} submit={async () => false} report={error => setError(playError(error))}
+        gameNow={Date.now} openDrawing={() => {}} openMusic={() => {}} />
+    </div>;
+  }
   return <>
     <Link target={{ kind: game.section }} navigate={context.navigate} className="play-back"><ArrowLeft size={16} />返回{areas.find(({ kind }) => kind === game.section)?.label}</Link>
     <section className="play-surface">
-      <h2>{game.title}</h2><p>{game.summary}</p>
+      {id === "g04" && <img className="coast-play-art" src={kitchen} alt="" />}
+      <h2 className="coast-game-title">{id !== "g04" && <ActivityMark id={id}/>}{game.title}</h2><p>{game.summary}</p>
+      {needsPhoto && <div className="coast-photo-hint">
+        <p>这个玩法需要一张有日期的共同照片。保存时请选择“我们两个人”。</p>
+        <button type="button" className="secondary" onClick={context.addPhoto}>添加共同照片</button>
+      </div>}
       {stages.includes(game.stage) && availableModes.length ? <form className="play-fields" onSubmit={create}>
+        <InviteButton request={{ id, title, mode, choice: id === "c19" ? title : choice || undefined }}/>
+        <details className="play-custom" open={context.solo || undefined}><summary>{id === "c19" ? "故事标题与玩法" : "自定义玩法或自己先玩"}</summary>
         <label>{id === "c19" ? "故事标题" : "房间名称"}<input value={title} maxLength={60} placeholder={game.title}
           onChange={(event) => setTitle(event.target.value)} /></label>
         {id === "g03" && <QuestionPicker value={choice} select={setChoice} />}
@@ -129,6 +177,7 @@ function ActivityHome({ context, id, stages }: { context: Context; id: ActivityI
           </select></label>}
         <ErrorText>{error}</ErrorText>
         <div className="play-actions"><button className="primary" disabled={busy}>{busy ? "正在创建…" : "创建双人房间"}</button></div>
+        </details>
       </form> : <p>当前空间尚未开放这个玩法。</p>}
     </section>
     <Recent {...context} activity={id} />
@@ -138,8 +187,6 @@ function ActivityHome({ context, id, stages }: { context: Context; id: ActivityI
 function Room({ context, id }: { context: Context; id: string }) {
   const { client, service, navigate } = context;
   const state = useRoom(client, id);
-  const [notice, setNotice] = useState("");
-  const [invite, setInvite] = useState(false);
   const [lowEffects, setLowEffects] = useState(false);
   const entries = service.active;
   const shared = useMemo(() => entries.filter(({ visibility, data }) => visibility === "shared" &&
@@ -161,8 +208,9 @@ function Room({ context, id }: { context: Context; id: string }) {
     }),
   } : game;
   const work = archiveGame(archivable, seed.title, id);
-  const inviteUrl = new URL(playRoute({ kind: "room", id }).pathname, window.location.origin).href;
   const unavailable = state.busy || !!state.pending || readonly;
+  const waitForBoth = room.direct && room.mode === "realtime" && room.stage === "realtime_games" &&
+    (!state.realtime || state.presence.length < 2);
   const active = !unavailable && room.status === "active";
   const approvals = room.archive?.through === room.lastSeq ? room.archive.approved : [];
   const sharedEligible = room.status === "completed" || approvals.length === 2;
@@ -192,47 +240,46 @@ function Room({ context, id }: { context: Context; id: string }) {
   }
 
   return <>
-    <Link target={{ kind: "activity", id: seed.activityId }} navigate={navigate} className="play-back"><ArrowLeft size={16} />{activities[game.id].title}</Link>
     <header className="play-surface play-room-header">
-      <div><h2>{seed.title}</h2>
-        <p>{room.mode === "asynchronous" ? "错峰活动" : "实时房间"} · {statusLabels[room.status]}
-          {readonly ? " · 旧密钥只读" : ""}</p></div>
-      <div className="play-actions">
-        <button onClick={() => setInvite((value) => !value)}>邀请对方</button>
+      <Link target={{ kind: "activity", id: seed.activityId }} navigate={navigate} className="play-back"><ArrowLeft size={21} />返回</Link>
+      <h2>{room.direct && seed.title === activities.g04.title ? "双人厨房" : seed.title}</h2>
+      <details className="room-options"><summary>房间设置</summary>
+        <p>{room.mode === "asynchronous" ? "错峰活动" : "实时房间"} · {room.status === "waiting" && !room.ready.includes(seat) ? "等你加入" : statusLabels[room.status]}{readonly ? " · 旧密钥只读" : ""}</p>
         <button disabled={state.busy} onClick={() => void state.refresh()}>刷新进度</button>
+        <label className="play-settings"><input type="checkbox" checked={lowEffects}
+          onChange={(event) => setLowEffects(event.target.checked)} />减少动效并降低画布清晰度{game.id === "c17" ? "，使用二维地图" : ""}</label>
+        {room.mode === "realtime" && room.status !== "completed" && room.supportsAsync && !unavailable &&
+          <button onClick={() => {
+            if (window.confirm("把当前房间切换成错峰活动？双方可以分别回来继续。")) void state.lifecycle(playActions.useAsync);
+          }}>转为错峰活动</button>}
+      </details>
+      <div className="room-members" role="status">
+        {room.memberIds.map((member, i) => <span key={member} data-present={state.presence.includes(i as 0|1)}>
+          <img src={petFor(service, member)} alt=""/>{seat === i ? "我" : names[i]}</span>)}
+        <small>{state.realtime ? state.presence.length === 2 ? "实时连接已就绪" : "等搭档到场" :
+          !state.connected ? "正在重连…" : room.mode === "realtime" && room.status !== "completed" ? "正在连接…" : "已读取最新进度"}</small>
+        {room.status !== "completed" && !readonly && (room.mode !== "realtime" || state.presence.length < 2) &&
+          <InviteButton request={{ id: game.id, roomId: id, mode: room.mode }} className="text-button"/>}
       </div>
-      {invite && <div className="play-fields">
-        <label>房间链接<input readOnly value={inviteUrl} onFocus={(event) => event.currentTarget.select()} /></label>
-        <div className="play-actions"><button onClick={() => void navigator.clipboard.writeText(inviteUrl)
-          .then(() => setNotice("房间链接已复制")).catch(() => setNotice("可选中链接手动复制"))}>复制链接</button>
-          <small>链接仅供已配对并解锁的两位成员使用。</small></div>
+      {room.status === "paused" && <div className="play-actions coast-break" role="status">
+        <span>{waitForBoth ? "已暂停，等搭档回来再继续" : "进度已暂停"}</span>
+        <button className="primary" disabled={unavailable || waitForBoth} onClick={() => void state.lifecycle(playActions.resume)}>继续活动</button>
       </div>}
-      <div className="play-actions" role="status"><small>{state.realtime ? "实时连接已就绪" : state.connected ? "已读取最新进度" : "连接待确认"}</small>
-        {notice && <small>{notice}</small>}</div>
       <ErrorText>{state.error}</ErrorText>
-      {state.pending && <div className="play-actions">
+      {state.pending && !state.busy && <div className="play-actions">
         <span>有一条加密操作待确认。</span>
         <button disabled={state.busy} onClick={() => void state.retry()}>重新同步</button>
         <button disabled={state.busy} onClick={() => {
           if (window.confirm("放弃本机重试并核对云端进度？")) void state.discard();
         }}>放弃重试</button>
       </div>}
-      {room.mode === "realtime" && <ul className="play-members">
-        {names.map((name, index) => <li key={index}>{name} · {room.ready.includes(index as 0 | 1) ? "已准备" : "待准备"}
-          {state.presence.includes(index as 0 | 1) ? " · 在房间" : ""}</li>)}
-      </ul>}
-      {room.mode === "realtime" && room.status !== "completed" && room.supportsAsync && !unavailable &&
-        <button onClick={() => {
-          if (window.confirm("把当前房间切换成错峰活动？双方可以分别回来继续。")) void state.lifecycle(playActions.useAsync);
-        }}>转为错峰活动</button>}
-      <details><summary>房间设置</summary><label className="play-settings"><input type="checkbox" checked={lowEffects}
-        onChange={(event) => setLowEffects(event.target.checked)} />减少动效并降低画布清晰度{game.id === "c17" ? "，使用二维地图" : ""}</label></details>
+
     </header>
     <section className="play-surface play-game" data-low-effects={lowEffects || undefined}>
-      {room.status === "waiting" ? <><h3>准备开始</h3><p>双方都准备后开局。你可以在房间里等，也可以稍后回来。</p>
+      {room.status === "waiting" ? <><h3>{room.ready.includes(seat) ? "等搭档加入" : "准备开始"}</h3><p>{room.ready.includes(seat) ? "可以直接发邀请，也可以稍后回来。" : "点一下就能加入对局。"}</p>
         {!room.ready.includes(seat) && <button className="primary" disabled={unavailable}
           onClick={() => void state.lifecycle(playActions.join)}>我准备好了</button>}
-        {game.id === "g04" && <SceneRoom {...context} roomId={room.id} game={game} seat={seat} disabled
+        {game.id === "g04" && <SceneRoom {...context} roomId={room.id} game={game} seat={seat} portraits={room.memberIds.map(member => petFor(service, member))} disabled
           members={names} shared={shared} submit={state.submit} report={state.report} gameNow={() => roomClock(room)}
           openMusic={() => navigate({ kind: "activity", id: "c20" })} openDrawing={() => navigate({ kind: "activity", id: "c15" })} />}
       </> : "objects" in game
@@ -245,7 +292,10 @@ function Room({ context, id }: { context: Context; id: string }) {
             members={names} shared={shared} submit={state.submit} report={state.report} />
           : isSceneGame(game)
             ? <SceneRoom {...context} roomId={room.id} game={game} seat={seat} lowEffects={lowEffects}
-              disabled={room.status !== "active" || !!state.pending || readonly} busy={state.busy}
+              portraits={room.memberIds.map(member => petFor(service, member))}
+              together={state.presence.length === 2 && state.realtime} direct={room.direct}
+              pausedTime={room.status === "paused" ? roomClock(room) : undefined}
+              disabled={room.status !== "active" || (!!state.pending && (!state.busy || game.id !== "g04")) || readonly} busy={state.busy}
               predictMoves={state.realtime && room.status === "active" && !readonly}
               members={names} shared={shared} submit={state.submit} report={state.report} gameNow={() => roomClock(room)}
               openMusic={() => navigate({ kind: "activity", id: "c20" })} openDrawing={() => navigate({ kind: "activity", id: "c15" })} />
@@ -256,7 +306,6 @@ function Room({ context, id }: { context: Context; id: string }) {
       <h3>进度与收藏</h3>
       <div className="play-actions">
         {room.status === "active" && <button disabled={!active} onClick={() => void state.lifecycle(playActions.pause)}>暂停活动</button>}
-        {room.status === "paused" && <button disabled={unavailable} onClick={() => void state.lifecycle(playActions.resume)}>继续活动</button>}
         {room.status !== "completed" && room.status !== "waiting" && <button disabled={unavailable || room.finish.includes(seat)}
           onClick={() => void state.lifecycle(playActions.close)}>{room.finish.includes(seat) ? "等待对方确认结束" : "确认结束活动"}</button>}
         {room.expiresAt && <button disabled={unavailable} onClick={() => void state.lifecycle(playActions.extend)}>再保留 30 天</button>}
@@ -291,7 +340,7 @@ function Room({ context, id }: { context: Context; id: string }) {
   </>;
 }
 
-function Gallery({ client, navigate, service }: Pick<Context, "client" | "navigate" | "service">) {
+function Gallery({ client, navigate, service, draw }: {draw:boolean} & Pick<Context, "client" | "navigate" | "service">) {
   const [theme, setTheme] = useState<PlaySection | "">("");
   return <section className="play-surface play-recent">
     <h2>双人作品馆</h2>
@@ -299,7 +348,7 @@ function Gallery({ client, navigate, service }: Pick<Context, "client" | "naviga
       <option value="">全部作品</option>
       {areas.slice(0, 3).map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
     </select></label></div>
-    <GalleryResults key={theme} client={client} navigate={navigate} service={service} theme={theme} />
+    <GalleryResults draw={draw} key={theme} client={client} navigate={navigate} service={service} theme={theme} />
   </section>;
 }
 
@@ -318,7 +367,7 @@ async function galleryPage(client: PlayClient, theme: PlaySection | "", after?: 
   return { items: [], next: null };
 }
 
-function GalleryResults({ client, navigate, service, theme }: Pick<Context, "client" | "navigate" | "service"> & { theme: PlaySection | "" }) {
+function GalleryResults({ client, navigate, service, theme, draw }: {draw:boolean} & Pick<Context, "client" | "navigate" | "service"> & { theme: PlaySection | "" }) {
   const [items, setItems] = useState<GalleryPage["items"]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -335,7 +384,12 @@ function GalleryResults({ client, navigate, service, theme }: Pick<Context, "cli
   return <>
     <ErrorText>{error}</ErrorText>
     {error && !next && <button onClick={() => refresh((value) => value + 1)}>重试加载作品</button>}
-    {busy && !items.length ? <p role="status">正在解锁作品…</p> : !items.length && !error ? <p>{theme ? "这个主题还没有作品。" : "在房间里收藏一件作品后，就可以在这里打开。"}</p> : <ul>
+    {busy && !items.length ? <p role="status">正在解锁作品…</p> : !items.length && !error ? <div className="coast-gallery-empty">
+      <h3>{theme ? "这个主题还没有作品" : "给你们的第一件作品留个位置"}</h3>
+      <p>在游戏或创作中点收藏，就能带着作品回来。</p>
+      {!theme && draw && <Link navigate={navigate} target={{kind:"activity",id:"c15"}} className="direct-invite primary">
+        <Brush size={19}/>一起画第一张</Link>}
+    </div> : <ul>
       {items.map(({ header, data }) => <li key={header.id}>
         <Link target={{ kind: "work", id: header.id }} navigate={navigate}>
           <div className="play-work-title"><WorkCover service={service} data={data} />
@@ -533,26 +587,41 @@ export function Playground({ target, fallback, ...props }: Omit<Context, "client
   }
   const context = { ...props, client };
   const filters = activityIds.filter((id) => stages.includes(activities[id].stage));
-  const recommended = filters.length ? filters[Number(spaceDay().slice(-2)) % filters.length] : undefined;
+  const recommended = filters.includes("g04") && stages.includes("shared_canvas") ? "g04" : filters[0];
   const category = target?.kind === "games" || target?.kind === "create" || target?.kind === "world" ? target.kind : null;
+  if (target?.kind === "room") return <div className="playground coast-room">
+    <Room key={target.id} context={context} id={target.id} />
+  </div>;
+  const displayMode = (id: ActivityId) => (activities[id].modes as readonly string[]).includes("asynchronous")
+    ? "可错峰" : "同时在线";
   return <div className="playground">
+    {!target && <>
+      {recommended && <section className="coast-feature">
+        {recommended === "g04" && <Link navigate={props.navigate} target={{ kind: "activity", id: "g04" }}>
+          <img className="coast-play-art" src={kitchen} alt="一起下厨，两只小动物在海边做晚餐" /></Link>}
+        <div><h2 aria-label="双人游乐园">{activities[recommended].title.replace("大作战", "")}</h2>
+          <p>{recommended === "g04" ? "你切蘑菇，我来热锅。" : activities[recommended].summary}</p>
+          {props.solo ? <Link navigate={props.navigate} target={{ kind: "activity", id: recommended }} className="direct-invite primary">
+            {recommended === "g04" ? "开始双角色练习" : "开始体验"}</Link> :
+            <InviteButton request={{ id: recommended, mode: activities[recommended].modes[0],
+              choice: recommended === "g03" ? QUESTION_BANK[0].text : undefined }}/>}
+          <Link navigate={props.navigate} target={{ kind: "activity", id: recommended }} className="coast-custom-link">更多玩法 <ArrowRight size={16}/></Link>
+        </div>
+      </section>}
+      <Recent {...context}/>
+    </>}
+    {target && <Link navigate={props.navigate} className="play-back"><ArrowLeft size={18}/>游乐园</Link>}
     <nav className="play-area-nav" aria-label="游乐园分区">
-      <Link navigate={props.navigate} current={!target}>游乐园</Link>
-      {areas.map(({ kind, label }) => <Link key={kind} target={{ kind }} navigate={props.navigate} current={target?.kind === kind}>{label}</Link>)}
+      {areas.map(({ kind, label, icon: Icon }) => <Link key={kind} target={{ kind }} navigate={props.navigate} current={target?.kind === kind}>
+        <Icon size={19} aria-hidden="true"/>{label}</Link>)}
     </nav>
     {!target && <>
-      <section className="play-hero">
-        <div><h2>双人游乐园</h2><p>找一件想一起做的事。今天没做完，改天再接着来。</p>
-          {recommended && <Link target={{ kind: "activity", id: recommended }} navigate={props.navigate} className="play-recommend">
-            {activities[recommended].icon}　今天来玩{activities[recommended].title} <ArrowRight size={18} />
-          </Link>}</div>
-        <div className="play-hero-art" aria-hidden="true">✦<span>◉</span><i>♪</i></div>
-      </section>
-      <div className="play-area-grid">{areas.map(({ kind, label, icon: Icon, summary }) =>
-        <Link key={kind} target={{ kind }} navigate={props.navigate} className="play-area">
-          <Icon size={24} aria-hidden="true" /><strong>{label}</strong><span>{summary}</span><ArrowRight size={17} aria-hidden="true" />
-        </Link>)}</div>
-      <Recent {...context} />
+      <div className="coast-game-lines">
+      {(["g01","g12","g05","g03"] as const).filter(id => filters.includes(id) && id !== recommended).map(id =>
+        <Link key={id} target={{ kind:"activity",id }} navigate={props.navigate}>
+          <ActivityMark id={id}/><strong>{activities[id].title}</strong>
+          <small>{displayMode(id)} · {activities[id].minutes} 分钟</small><ArrowRight size={18}/></Link>)}
+      </div>
       <details className="play-routines"><summary>日常活动</summary>{fallback}</details>
     </>}
     {category && <>
@@ -561,15 +630,14 @@ export function Playground({ target, fallback, ...props }: Omit<Context, "client
         {filters.filter((id) => activities[id].section === category).map((id) => {
           const activity = activities[id];
           return <Link key={id} target={{ kind: "activity", id }} navigate={props.navigate} className="play-area">
-            <span className="play-symbol" aria-hidden="true">{activity.icon}</span><strong>{activity.title}</strong>
-            <span>{activity.summary}</span><small>约 {activity.minutes} 分钟</small>
+            <ActivityMark id={id}/><strong>{activity.title}</strong>
+            <span>{activity.summary}</span><small>{displayMode(id)} · 约 {activity.minutes} 分钟</small>
           </Link>;
         })}
       </div> : <p>这个区域的活动尚未开放。</p>}
     </>}
     {target?.kind === "activity" && <ActivityHome key={target.id} context={context} id={target.id} stages={stages} />}
-    {target?.kind === "room" && <Room key={target.id} context={context} id={target.id} />}
     {target?.kind === "work" && <Work key={target.id} context={context} id={target.id} />}
-    {target?.kind === "gallery" && <Gallery client={client} service={props.service} navigate={props.navigate} />}
+    {target?.kind === "gallery" && <Gallery draw={filters.includes("c15")} client={client} service={props.service} navigate={props.navigate} />}
   </div>;
 }

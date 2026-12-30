@@ -531,15 +531,16 @@ export function RecordEditor({
             先存本机，稍后同步
           </button>
         )}
-        <button className="primary" disabled={busy || photosBusy || conflict || service.hasPendingSave || queuedPhotos.length > 0 || invalidTemplate}>
+        <button className="primary" aria-label={isMemory && !busy ? "收藏到我们的小世界" : undefined}
+          disabled={busy || photosBusy || conflict || service.hasPendingSave || queuedPhotos.length > 0 || invalidTemplate}>
           {busy
             ? "正在收藏…"
             : isRelationship
               ? "保存恋爱开始日期"
               : kind === "capsule"
                 ? "封存这份期待"
-                : "收藏到我们的小世界"}
-          <ArrowRight size={15} />
+                : isMemory ? "保存" : "收藏到我们的小世界"}
+          {!isMemory && <ArrowRight size={15} />}
         </button>
       </div>
     </form>

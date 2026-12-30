@@ -8,10 +8,11 @@ import { checkpointContext, decryptPlay, draftContext, encryptPlay, opContext, p
 import { validPreview, type StrokePreview } from "../../../src/features/canvas-core/canvas";
 import type { CanvasRelay } from "../../../src/features/play-core/realtime";
 import {
-  PLAY_PROTOCOL, playActions, type ActivityMode, type OperationReceipt, type PlayOperation,
+  PLAY_PROTOCOL, playActions, type ActivityMode, type PlayInvitation, type OperationReceipt, type PlayOperation,
   type PlayStage, type RoomCheckpoint, type RoomHeader, type RoomPage, type Seat, type WorkHeader,
 } from "../../../src/features/play-core/protocol";
 import { withWorkCover, type WorkContent } from "../../../src/features/play-core/works";
+import { trialTokens } from "../../platform";
 import { connectRoomSocket } from "./socket";
 
 type RoomSeed = { activityId: ActivityId; title: string; choice?: string };
@@ -19,7 +20,14 @@ export type RoomView = { room: RoomHeader; seed: RoomSeed; game: PlayGame; throu
 export type OpenWork = { header: WorkHeader; data: WorkContent };
 type Page<T> = { items: T[]; next: string | null };
 type DraftValue = { text: string; title?: string };
-type CommandBody = { command: GameCommand; basis: string | null };
+type CommandBody = { command: GameCommand; basis: string | null; kitchenState?: string };
+
+// Conflicts with the partner's moves are harmless. A new order or a changed hand must never inherit a tap.
+function kitchenState(game: PlayGame, actor: number) {
+  if (game.id !== "g04") return undefined;
+  const role = game.swapped ? 1 - actor : actor;
+  return JSON.stringify([game.deadline, role, game.avatars[role], game.carrying[role]]);
+}
 
 export function isRetryablePlayError(error: unknown) {
   return error instanceof AppError && ["NETWORK_ERROR", "TIMEOUT", "INTERNAL_ERROR", "RATE_LIMITED"].includes(error.code);
@@ -46,7 +54,7 @@ export class PlayClient {
 
   socket(id: string, callbacks: Parameters<typeof connectRoomSocket>[3]) {
     const { secrets } = this.unlocked();
-    return connectRoomSocket(id, secrets, () => this.service.secrets === secrets, callbacks);
+    return connectRoomSocket(id, secrets, () => this.service.secrets === secrets, callbacks, trialTokens.get(this.service));
   }
 
   async preview(room: RoomHeader, data: StrokePreview | null): Promise<CanvasRelay> {
@@ -80,7 +88,7 @@ export class PlayClient {
     return value;
   }
 
-  async create(activityId: ActivityId, title: string, mode: ActivityMode, choice?: string) {
+  private async prepareRoom(activityId: ActivityId, title: string, mode: ActivityMode, choice?: string) {
     const { secrets, space } = this.unlocked();
     const id = await randomId(this.service.rng);
     startGame(activityId, choice, id);
@@ -91,7 +99,23 @@ export class PlayClient {
     const seed = await encryptPlay({ activityId, title: title.trim() || activities[activityId].title, choice },
       secrets, seedContext(fields), this.service.rng);
     if (this.service.secrets !== secrets) throw new AppError("LOCKED", "当前设备已锁定");
-    const input = { roomId: id, mode, stage, supportsAsync, initialTurn: activityId === "g05" ? 0 : null, seed };
+    return { roomId: id, mode, stage, supportsAsync, initialTurn: activityId === "g05" ? 0 : null, seed };
+  }
+
+  inbox() { return this.call<PlayInvitation | null>(playActions.inbox); }
+
+  async invite(activityId: ActivityId, mode: ActivityMode, title = "", choice?: string, roomId?: string) {
+    const input = roomId ? { existing: true, roomId } : await this.prepareRoom(activityId, title, mode, choice);
+    const inviteId = await randomId(this.service.rng);
+    return this.call<PlayInvitation>(playActions.invite, { ...input, inviteId });
+  }
+
+  respond(invite: PlayInvitation, state: Exclude<PlayInvitation["state"], "pending">) {
+    return this.call<PlayInvitation>(playActions.respond, { inviteId: invite.id, roomId: invite.room.id, state });
+  }
+
+  async create(activityId: ActivityId, title: string, mode: ActivityMode, choice?: string) {
+    const input = await this.prepareRoom(activityId, title, mode, choice);
     try { return await this.call<RoomHeader>(playActions.create, input); }
     catch (error) {
       if (!isRetryablePlayError(error) || !navigator.onLine) throw error;
@@ -161,6 +185,25 @@ export class PlayClient {
     return { room, seed, game, through };
   }
 
+  // A single, server-acknowledged movement can be replayed locally. Gaps, lifecycle
+  // changes and failed validation must take the ordinary authenticated read path.
+  advance(view: RoomView, ack: OperationReceipt, operation: PlayOperation): RoomView | null {
+    const { room, game, through } = view;
+    const { header, envelope } = operation;
+    if (!["g04", "g12", "g13"].includes(game.id) || room.status !== "active" ||
+      ack.sequence !== through + 1 || ack.revision !== room.revision + 1 ||
+      header.spaceId !== room.spaceId || header.roomId !== room.id || header.expectedRevision !== room.revision ||
+      header.keyVersion !== room.keyVersion || header.protocolVersion !== PLAY_PROTOCOL ||
+      (header.actor !== 0 && header.actor !== 1)) return null;
+    const { command, basis } = decryptPlay<CommandBody>(envelope, this.unlocked().secrets, opContext(header));
+    if (command.type !== "scene.move" || basis !== rebaseKey(game, command)) return null;
+    const next = applyGame(game, command, header.actor);
+    const gate = gameGate(game, next, command);
+    if (gate.turn !== header.turn || gate.nextTurn !== header.nextTurn) return null;
+    return { ...view, game: next, through: ack.sequence, room: { ...room, lastSeq: ack.sequence,
+      revision: ack.revision, turn: header.nextTurn, finish: [], archive: undefined } };
+  }
+
   async checkpoint(view: RoomView) {
     const { room } = view;
     const roomId = room.id;
@@ -197,13 +240,15 @@ export class PlayClient {
       deviceId: secrets.deviceId, actor, keyVersion: room.keyVersion, protocolVersion: PLAY_PROTOCOL,
       expectedRevision: room.revision, ...gate,
     };
-    return { header, envelope: await encryptPlay({ command, basis: rebaseKey(game, command) } satisfies CommandBody,
+    return { header, envelope: await encryptPlay({ command, basis: rebaseKey(game, command),
+      ...(game.id === "g04" && { kitchenState: kitchenState(game, actor) }) } satisfies CommandBody,
       secrets, opContext(header), this.service.rng) } satisfies PlayOperation;
   }
 
   rebase(view: RoomView, operation: PlayOperation) {
-    const { command, basis } = decryptPlay<CommandBody>(operation.envelope, this.unlocked().secrets, opContext(operation.header));
-    if (basis !== rebaseKey(view.game, command) || !canRebase(view.game, command))
+    const { command, basis, kitchenState: before } = decryptPlay<CommandBody>(operation.envelope, this.unlocked().secrets, opContext(operation.header));
+    if (basis !== rebaseKey(view.game, command) || !canRebase(view.game, command) ||
+      (view.game.id === "g04" && before !== kitchenState(view.game, this.seat(view.room))))
       throw new AppError("REVISION_CONFLICT", "房间已更新，请核对进度后重新操作。");
     return this.prepare(view, command, operation.header.opId);
   }
@@ -225,26 +270,30 @@ export class PlayClient {
     return decryptPlay(hidden.envelope, secrets, draftContext(room, secrets.userId, hidden.deviceId, "answer/" + round, hidden.deviceOnly));
   }
 
+  private get draftStorage() {
+    return trialTokens.has(this.service) ? sessionStorage : localStorage;
+  }
+
   private storageKey(room: string, field: string) {
     const { secrets } = this.unlocked();
-    return `us.play.v1.${secrets.deviceId}.${room}.${field}`;
+    return `${trialTokens.has(this.service) ? "us.trial." : ""}us.play.v1.${secrets.deviceId}.${room}.${field}`;
   }
 
   pending(room: string) {
-    const value = localStorage.getItem(this.storageKey(room, "pending"));
+    const value = this.draftStorage.getItem(this.storageKey(room, "pending"));
     return value ? JSON.parse(value) as PlayOperation : null;
   }
 
   storePending(room: string, operation: PlayOperation | null) {
     const key = this.storageKey(room, "pending");
-    if (operation) localStorage.setItem(key, JSON.stringify(operation));
-    else localStorage.removeItem(key);
+    if (operation) this.draftStorage.setItem(key, JSON.stringify(operation));
+    else this.draftStorage.removeItem(key);
   }
 
   loadDraft<T = DraftValue>(room: RoomHeader, field: string): T | null {
     try {
       const { secrets } = this.unlocked();
-      const draft = localStorage.getItem(this.storageKey(room.id, field));
+      const draft = this.draftStorage.getItem(this.storageKey(room.id, field));
       if (!draft) return null;
       const envelope: Envelope = JSON.parse(draft);
       return decryptPlay(envelope, secrets, draftContext(room, secrets.userId, secrets.deviceId, field, true));
@@ -255,11 +304,11 @@ export class PlayClient {
     const { secrets } = this.unlocked();
     const key = this.storageKey(room.id, field);
     if (!value) {
-      localStorage.removeItem(key);
+      this.draftStorage.removeItem(key);
       return;
     }
     const envelope = await encryptPlay(value, secrets, draftContext(room, secrets.userId, secrets.deviceId, field, true), this.service.rng);
-    if (this.service.secrets === secrets && current()) localStorage.setItem(key, JSON.stringify(envelope));
+    if (this.service.secrets === secrets && current()) this.draftStorage.setItem(key, JSON.stringify(envelope));
   }
 
   openWork(header: WorkHeader): OpenWork {

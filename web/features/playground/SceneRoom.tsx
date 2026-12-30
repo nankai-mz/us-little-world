@@ -11,6 +11,8 @@ import {
   applyExplorer, applyScene, availableWorldItems, itemsFor, levelsFor, stardust, startScene, worldSize, type Decoration, type Escape, type Explorer,
   type Kitchen, type SceneCommand, type SceneGame, type World,
 } from "../../../src/features/scene-core/scene";
+import servedArt from "../../assets/coast/served.webp";
+import kitchenArt from "../../assets/coast/kitchen.webp";
 import { PlayPhoto } from "./MediaRoom";
 import { FlightJoystick } from "./FlightJoystick";
 import { exportEscapePostcard } from "./visualExport";
@@ -25,6 +27,11 @@ type Props = {
   lowEffects?: boolean;
   reduceMotion?: boolean;
   predictMoves?: boolean;
+  portraits?: string[];
+  together?: boolean;
+  pausedTime?: number;
+  practiceOnly?: boolean;
+  direct?: boolean;
   members: [string, string];
   shared: Entry[];
   submit: (command: SceneCommand) => Promise<boolean>;
@@ -40,7 +47,8 @@ const directions: { key: string; label: string; delta: Coord }[] = [
   { key: "ArrowDown", label: "下移", delta: [0, 1] }, { key: "ArrowRight", label: "右移", delta: [1, 0] },
 ];
 
-function SceneGrid({ label, rows, avatars, badges, predicted, render, onMove, disabled }: {
+function SceneGrid({ label, rows, avatars, badges, predicted, render, onMove, disabled, portraits, focus, onPick }: {
+  portraits?: string[]; focus?: Coord; onPick?: (point: Coord) => void;
   label: string; rows: string[]; avatars: [Coord, Coord]; render: (tile: string, point: Coord) => ReactNode;
   onMove: (delta: Coord) => void; disabled: boolean; badges?: Explorer["badges"]; predicted?: Seat;
 }) {
@@ -56,7 +64,9 @@ function SceneGrid({ label, rows, avatars, badges, predicted, render, onMove, di
     style={{ gridTemplateColumns: `repeat(${width}, minmax(0, 1fr))` }}>
     {rows.flatMap((row, y) => Array.from(row).map((tile, x) => {
       const key = x + "," + y;
-      return <div key={key} data-tile={tile} aria-hidden="true">
+      const selected = !!focus && sameCell(focus, [x,y]);
+      return <div key={key} data-tile={tile} data-target={selected || undefined}
+        onClick={selected && !disabled ? () => onPick?.([x,y]) : undefined} aria-hidden="true">
         <span>{render(tile, [x, y])}</span>
       </div>;
     }))}
@@ -64,7 +74,7 @@ function SceneGrid({ label, rows, avatars, badges, predicted, render, onMove, di
       data-predicting={predicted === seat || undefined} aria-hidden="true"
       style={{ left: (x + 0.5 + (together ? (seat ? 0.19 : -0.19) : 0)) * 100 / width + "%",
         top: (y + 0.5) * 100 / rows.length + "%", width: Math.min(6.5, (together ? 44 : 65) / width) + "%" }}>
-      {seat === 0 ? "A" : "B"}</b>)}
+      {portraits ? <img src={portraits[seat]} alt=""/> : seat === 0 ? "A" : "B"}</b>)}
   </div>;
 }
 
@@ -72,9 +82,9 @@ function Controls({ disabled, move, use, label, pacing, useDisabled }: {
   disabled: boolean; move: (delta: Coord) => void; use?: () => void; label?: string; pacing?: boolean; useDisabled?: boolean;
 }) {
   return <div className="play-actions play-controls">
-    {directions.map(({ key, delta, label }) => <button key={key} disabled={disabled || pacing} onClick={() => move(delta)}>
-      {label}</button>)}
-    {use && <button className="primary" disabled={disabled || useDisabled} onClick={use}>{label || "操作机关"}</button>}
+    {directions.map(({ key, delta, label }) => <button key={key} aria-label={label} disabled={disabled || pacing} onClick={() => move(delta)}>
+      {{ ArrowUp:"↑", ArrowDown:"↓", ArrowLeft:"←", ArrowRight:"→" }[key]}</button>)}
+    {use && <button className="primary" disabled={disabled || useDisabled} onClick={use} data-action="station">{label || "操作机关"}</button>}
   </div>;
 }
 
@@ -207,7 +217,7 @@ function Exploration({ props, game }: { props: Props; game: Explorer }) {
       setPrediction(undefined);
     });
   };
-  const grid = <SceneGrid label={level.name} rows={level.rows} avatars={avatars} badges={game.id === "g12" ? game.badges : undefined}
+  const grid = <SceneGrid portraits={props.portraits} label={level.name} rows={level.rows} avatars={avatars} badges={game.id === "g12" ? game.badges : undefined}
     predicted={provisional ? props.seat : undefined}
     disabled={locked} onMove={move}
     render={(tile, point) => {
@@ -319,29 +329,73 @@ function KitchenRoom({ props, game }: { props: Props; game: Kitchen }) {
   const [map, selectMap] = useState(game.map);
   const [order, selectOrder] = useState(game.order ?? 0);
   const [ingredient, pick] = useState(0);
-  const [practice, setPractice] = useState<Kitchen | null>(null);
+  const [practice, setPractice] = useState<Kitchen | null>(() => props.practiceOnly ?
+    applyScene(startScene("g04"), { type:"kitchen.start", order:1, map:0, quick:true, at:props.gameNow() }, 0) as Kitchen : null);
   const [practiceSeat, setPracticeSeat] = useState<Seat>(0);
   const [stepping, setStepping] = useState(false);
-  const stepTimer = useRef<number | undefined>(undefined);
+  const [queued, queue] = useState<Coord | null>(null);
+  const [destination, walkTo] = useState<Coord | null>(null);
   const [now, setNow] = useState(() => props.gameNow());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(props.gameNow()), 1000);
-    return () => window.clearInterval(timer);
-  }, [props.gameNow]);
-  useEffect(() => () => window.clearTimeout(stepTimer.current), []);
+  const [count, setCount] = useState(3);
+  const [savedMeal, saveMeal] = useState(false);
+  const stepTimer = useRef<number | undefined>(undefined);
+  const propsRef = useRef(props);
+  propsRef.current = props;
   const current = practice ?? game;
-  const seat = practice ? practiceSeat : props.seat;
+  const actor = practice ? practiceSeat : props.seat;
+  const seat: Seat = current.swapped ? actor === 0 ? 1 : 0 : actor;
   const position = current.avatars[seat];
   const recipe = current.order === null ? null : orders[current.order];
-  const time = Math.max(0, Math.ceil((current.deadline - now) / 1000));
+  // On pause both screens immediately use the committed clock, even between animation ticks.
+  const clock = practice ? now : (props.pausedTime ?? now);
+  const time = Math.max(0, Math.ceil((current.deadline - clock) / 1000));
   const completed = !!recipe && current.plated.length === recipe.items.length;
-  const submit = (command: SceneCommand) => {
-    if (!practice) { void props.submit(command); return; }
-    try { setPractice(applyScene(practice, command, seat) as Kitchen); } catch (error) { props.report(error); }
-  };
+  const starting = !practice && !!props.direct && game.order === null;
   const locked = props.disabled && !practice;
-  const move = (delta: Coord) => {
-    if (stepTimer.current !== undefined) return;
+  const frozen = locked || completed || !time;
+  const busy = !practice && !!props.busy;
+  const canStart = !!props.together && !locked;
+  const rows = kitchens[current.map].rows;
+  const food = current.carrying[seat];
+  const required = recipe?.items.filter(id => !current.plated.includes(id) && current.table?.ingredient !== id &&
+    current.carrying[1]?.ingredient !== id) ?? [];
+  const selected = required.includes(ingredient) ? ingredient : required[0] ?? ingredient;
+  const target = seat === 0 ? !food ? required.length ? "F" : "" : food.stage === "raw" ? "W" : food.stage === "washed" ? "K" : "T"
+    : !food ? "T" : food.stage === "cut" ? "C" : "D";
+  const goal: Coord = target === "T" ? [seat === 0 ? 4 : 6, 2] :
+    target ? [rows.find(row => row.includes(target))!.indexOf(target), rows.findIndex(row => row.includes(target))] : [-1,-1];
+  const there = sameCell(position, goal);
+  const station = position[1] === 2 && position[0] === (seat === 0 ? 4 : 6) ? "T" : rows[position[1]][position[0]];
+  const action: Record<string,string> = { F: "拿" + ingredients[selected], W: "清洗", K: "切片", T: seat ? "接过来" : "递过去", C: "翻炒", D: "装盘" };
+  const waiting = target === "T" && (seat ? !current.table : !!current.table);
+  const warm = seat === 1 && !food && !current.table && !current.warmed;
+  const verb = !target ? "等上桌" : warm ? "先热锅" : !there ? "去" + stationNames[target] :
+    waiting ? seat ? "等搭档递菜" : "等对方接菜" : action[target];
+  const submit = (command: SceneCommand) => {
+    if (!practice) { void props.submit(command).then(ok => { if (!ok) { queue(null); walkTo(null); } }); return; }
+    try { setPractice(applyScene(practice, command, actor) as Kitchen); } catch (error) { props.report(error); }
+  };
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(propsRef.current.gameNow()), 500);
+    return () => { window.clearInterval(timer); window.clearTimeout(stepTimer.current); };
+  }, []);
+  useEffect(() => { saveMeal(false); walkTo(null); queue(null); }, [current.deadline, seat]);
+  useEffect(() => {
+    if (!starting || !canStart) { setCount(3); return; }
+    // Only the original inviter commits the first order. Presence is from verified, visible sockets.
+    let left = 3;
+    const tick = window.setInterval(() => {
+      const p = propsRef.current;
+      if (!p.together || document.hidden || p.disabled || p.busy) return;
+      setCount(--left);
+      if (left > 0) return;
+      window.clearInterval(tick);
+      if (p.seat === 0) void p.submit({ type: "kitchen.start", map: 0, order: 1, quick: true, at: p.gameNow() });
+    }, 800);
+    return () => window.clearInterval(tick);
+  }, [starting, canStart]);
+  const step = (delta: Coord) => {
+    if (frozen || stepTimer.current !== undefined) return;
     setStepping(true);
     stepTimer.current = window.setTimeout(() => {
       stepTimer.current = undefined;
@@ -349,42 +403,101 @@ function KitchenRoom({ props, game }: { props: Props; game: Kitchen }) {
     }, kitchenStepIntervalMs);
     submit(moveFrom(position, delta));
   };
+  const move = (delta: Coord) => {
+    walkTo(null);
+    if (busy) queue(delta);
+    else step(delta);
+  };
+  useEffect(() => {
+    if (frozen || document.hidden) { walkTo(null); queue(null); return; }
+    if (busy || stepping) return;
+    if (queued) { queue(null); step(queued); return; }
+    if (!destination) return;
+    if (sameCell(position, destination)) { walkTo(null); return; }
+    // Both kitchens use two unobstructed rectangular worktops. Commit one legal step at a time.
+    const dx = Math.sign(destination[0] - position[0]);
+    step([dx, dx ? 0 : Math.sign(destination[1] - position[1])]);
+  }, [busy, stepping, destination, queued, frozen, position, seat]);
+  useEffect(() => {
+    function stop() { if (document.hidden || !navigator.onLine) { walkTo(null); queue(null); } }
+    window.addEventListener("offline", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => { window.removeEventListener("offline", stop); document.removeEventListener("visibilitychange", stop); };
+  }, []);
+  const portraits = current.swapped ? props.portraits?.slice().reverse() : props.portraits;
 
-  return <>
-    <h3>{current.order === null ? "一张新订单" : recipe!.name}</h3>
-    <p>{seat === 0 ? "你负责备菜。取食材 → 清洗 → 切配 → 放到交接台。" : "你负责烹饪。从交接台取食材 → 灶台烹饪 → 窗口装盘。"}</p>
-    <div className="play-actions">
-      <button onClick={() => { setPractice(practice ? null : startScene("g04") as Kitchen); setPracticeSeat(0); }}>{practice ? "退出练习" : "本机双角色练习"}</button>
-      {practice && <button onClick={() => setPracticeSeat((seat) => seat === 0 ? 1 : 0)}>切换练习角色</button>}
-    </div>
-    {(!recipe || completed || time === 0) && !locked && <div className="play-fields">
+  if (starting) return <div className="kitchen-start">
+    <img src={kitchenArt} alt="" />
+    <h3>{!canStart ? "等你来开火" : count ? "清炒蘑菇 · " + count : "开火啦"}</h3>
+    <p>{!canStart ? "两个人都到场再计时。" : seat ? "你掌勺，先把锅热起来。" : "你备菜，先去拿蘑菇。"}</p>
+  </div>;
+  const training = <div className="play-actions practice-actions">
+    {!props.practiceOnly && <button onClick={() => { setPractice(practice ? null : startScene("g04") as Kitchen); setPracticeSeat(0); }}>{practice ? "退出练习" : "本机双角色练习"}</button>}
+    {practice && <button className={props.practiceOnly ? "primary" : undefined} onClick={() => setPracticeSeat(seat => seat === 0 ? 1 : 0)}>切换练习角色</button>}
+  </div>;
+  return <div className="coast-kitchen">
+    <div className="kitchen-heading"><h3>{recipe?.name ?? "一张新订单"}</h3>
+      {recipe && !completed && <strong className="kitchen-time" data-low={time <= 15} aria-label={"剩余 " + time + " 秒"}>{Math.floor(time/60)}:{String(time%60).padStart(2,"0")}</strong>}</div>
+    {!recipe && <><p>{seat === 0 ? "你负责备菜，搭档负责掌勺。" : "你负责掌勺，搭档负责备菜。"}</p>{training}</>}
+    {completed && <div className="coast-served">
+      <img src={current.order === 1 ? servedArt : kitchenArt} alt="" />
+      <strong>{recipe.name}，上桌啦！</strong>
+      <p>{practice ? "两种分工都学会了" : "你们一起完成了 " + current.served.length + " 种菜"}</p>
+      {!locked && <div className="play-actions">
+        <button className="primary" disabled={busy || (!practice && !canStart)}
+          onClick={() => submit({ type:"kitchen.start", map:current.map, order:current.order!, at:props.gameNow(), swap:true, quick:props.direct })}>换岗再来</button>
+        {!practice && <button disabled={savedMeal} onClick={() => {
+          const round = mealRecord(props.service, props.service.day, "晚餐")?.data.mealPlan?.round ?? 1;
+          saveMeal(true);
+          void updateMealPlan(props.service, props.service.day, "晚餐", { type: "add", name: recipe.name, tags: [], round })
+            .catch(error => { saveMeal(false); props.report(error); });
+        }}>{savedMeal ? "已加进晚餐候选" : "把菜加进今天的晚餐候选"}</button>}
+      </div>}
+    </div>}
+    {(!recipe || completed || time === 0) && !locked && <details className="play-custom kitchen-order" key={completed ? "next" : "first"} open={!completed}>
+      <summary>{completed ? "换份菜单" : "挑选订单"}</summary>
+      <div className="play-fields">
       <div className="play-fields play-split"><label>厨房地图<select value={map} onChange={(event) => selectMap(Number(event.target.value))}>
         {kitchens.map((item, index) => <option key={item.name} value={index}>{item.name}</option>)}</select></label>
         <label>订单<select value={order} onChange={(event) => {
           const value = Number(event.target.value); selectOrder(value); pick(orders[value].items[0]);
         }}>{orders.map((item, index) => <option key={item.name} value={index}>{item.name}</option>)}</select></label></div>
-      <button className="primary" onClick={() => {
+      <button className="primary" disabled={busy || (!practice && !canStart)} onClick={() => {
         pick(orders[order].items[0]); submit({ type: "kitchen.start", map, order, at: props.gameNow() });
       }}>{completed ? "开始下一份订单" : recipe ? "重新开火" : "开始备菜"}</button>
-    </div>}
+      {!practice && !canStart && <p>等两个人都在房间里再开火。</p>}
+      </div>
+    </details>}
     {recipe && <>
-      <p>剩余 {time} 秒 · 已装盘 {current.plated.length} / {recipe.items.length} · 交接台 {current.table ? ingredients[current.table.ingredient] : "空"}</p>
-      <p>我手里：{current.carrying[seat] ? ingredients[current.carrying[seat]!.ingredient] + " · " + stageLabel[current.carrying[seat]!.stage] : "空"}</p>
-      <p>当前位置 {position[0] + 1}, {position[1] + 1} · {position[1] === 2 && position[0] === (seat === 0 ? 4 : 6)
-        ? "交接台" : stationNames[kitchens[current.map].rows[position[1]][position[0]]] ?? "通道"}</p>
-      <SceneGrid label={kitchens[current.map].name} rows={kitchens[current.map].rows} avatars={current.avatars}
-        render={(tile) => stations[tile]} onMove={move} disabled={locked || completed || !time || stepping} />
-      {seat === 0 && <div className="play-fields"><label>订单食材<select value={ingredient} onChange={(event) => pick(Number(event.target.value))}>
-        {recipe.items.map((id) => <option key={id} value={id}>{ingredients[id]}</option>)}</select></label></div>}
-      <Controls disabled={locked || completed || !time} move={move} pacing={stepping}
-        use={() => submit({ type: "kitchen.use", ingredient, at: props.gameNow() })} label="使用当前站点" />
-      {completed && <div className="play-actions"><strong>这份{recipe.name}可以上桌了</strong>
-        {!practice && !props.disabled && <button onClick={() => {
-          const round = mealRecord(props.service, props.service.day, "晚餐")?.data.mealPlan?.round ?? 1;
-          void updateMealPlan(props.service, props.service.day, "晚餐", { type: "add", name: recipe.name, tags: [], round }).catch(props.report);
-        }}>把菜加进今天的晚餐候选</button>}</div>}
+      <p className="kitchen-stats" data-served={completed}>已装盘 {current.plated.length} / {recipe.items.length} · 交接台 {current.table ? ingredients[current.table.ingredient] : "空"}</p>
+      {!completed && <div className="kitchen-board">
+        <div className="kitchen-view">
+          <div className="kitchen-sea" aria-hidden="true"/>
+          <SceneGrid label={kitchens[current.map].name} rows={rows} avatars={current.avatars}
+            portraits={portraits} focus={goal} onPick={(p) => { if(!frozen) walkTo(p); }}
+            render={tile => tile === "F" ? ["🍅","🥚","🍄","🥕","🥬"][seat === 0 ? selected : recipe.items[0]] :
+              tile === "T" && current.table ? "↔" : stations[tile]} onMove={move} disabled={frozen || stepping || !!queued} />
+        </div>
+        <div className="kitchen-live">
+          <strong>{seat ? "我掌勺" : "我备菜"} · {warm ? "先热锅，等搭档递菜" : !target ? "搭档正在做菜" :
+            waiting ? seat ? "锅热好啦，等搭档递菜" : "等搭档接菜" : action[target]}</strong>
+          <p>我手里：{food ? ingredients[food.ingredient] + " · " + stageLabel[food.stage] : "空"}</p>
+          <p>当前位置 {position[0] + 1}, {position[1] + 1} · {stationNames[station] ?? "通道"}</p>
+          {seat === 0 && recipe.items.length > 1 && <div className="play-fields"><label>订单食材<select value={selected} onChange={(event) => pick(Number(event.target.value))}>
+            {recipe.items.map((id) => <option key={id} value={id}>{ingredients[id]}</option>)}</select></label></div>}
+          <Controls disabled={frozen} move={move} pacing={stepping || !!queued}
+            useDisabled={busy || stepping || !!destination || !target || (there && waiting && !warm)}
+            use={() => {
+              if (warm) submit({type:"kitchen.warm", at:props.gameNow()});
+              else if (!there) walkTo(goal);
+              else submit({ type: "kitchen.use", ingredient:selected, at:props.gameNow() });
+            }} label={destination ? "走过去…" : verb} />
+        </div>
+      </div>}
+      {completed && <p>我手里：空</p>}
+      {(practice || !props.direct) && training}
     </>}
-  </>;
+  </div>;
 }
 
 const keyId = () => crypto.randomUUID().replaceAll("-", "");

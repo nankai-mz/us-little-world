@@ -1,4 +1,6 @@
-import { LockKeyhole } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { Signature, Spark } from "./Coast";
+import coast from "./assets/coast/coast.webp";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { App } from "./App";
 import { createHostedService } from "./platform";
@@ -6,6 +8,7 @@ import { forgetUnlock } from "./rememberedUnlock";
 import { setOfflineAccount } from "./cipherCache";
 import { WebInstall, WebInstallControls } from "./WebInstall";
 import { PasswordInput } from "./PasswordInput";
+import { GuestHome } from "./GuestHome";
 
 interface WebsiteSession {
   account: string | null;
@@ -30,13 +33,26 @@ async function sessionRequest(path: string, data?: object) {
   return result;
 }
 
+import { Trial } from "./Trial";
+
 export function HostedWeb() {
+  const [trial, setTrial] = useState(() => {
+    if (location.hash.startsWith("#trial=")) return location.hash.slice(7);
+    try { if (sessionStorage.getItem("us.trial")) return "resume"; } catch { /* Member mode */ }
+    return "";
+  });
+  return trial ? <Trial mode={trial} /> : <MemberWeb startTrial={setTrial} />;
+}
+
+function MemberWeb({ startTrial }: { startTrial: (mode: string) => void }) {
+  const [guest, setGuest] = useState(() => new URLSearchParams(location.search).has("trial"));
   const [session, setSession] = useState<WebsiteSession | null>(null);
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const clearSession = useCallback(() => {
+    setGuest(false);
     setOfflineAccount(null);
     setSession(null);
     setPassword("");
@@ -47,7 +63,7 @@ export function HostedWeb() {
     const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!theme) return;
     const previousTheme = theme.content;
-    theme.content = "#191e5d";
+    theme.content = document.documentElement.dataset.theme === "dark" ? "#0e182b" : "#ffffff";
     return () => { theme.content = previousTheme; };
   }, [account]);
   const storageAvailable = useMemo(() => {
@@ -145,29 +161,37 @@ export function HostedWeb() {
       <App key={account} hosted={{ account, service, owner: !!session?.owner, signOut, installation: <WebInstallControls /> }} />
     </WebInstall>
   );
+  if (guest) return <GuestHome startTrial={startTrial} onLogin={() => setGuest(false)} />;
   return (
-    <main className="hosted-login">
-      <div className="hosted-login__brand"><strong>Us.</strong><span>我们的小世界</span></div>
+    <main className="hosted-login coast-login">
+      <div className="coast-landscape">
+        <img alt="" src={coast} fetchPriority="high" />
+        <Signature />
+      </div>
       <div className="hosted-login__content">
-        <h1>两个人的<br />生活收集册</h1>
         <section className="hosted-login__card" aria-labelledby="hosted-login-title">
-          <h2 id="hosted-login-title">登录双人空间</h2>
+          <h1 aria-label="登录双人空间" id="hosted-login-title">回来啦<Spark /></h1>
           <form onSubmit={signIn}>
             <div className="hosted-login__field">
-              <label htmlFor="hosted-login-account">网站账号</label>
-              <input id="hosted-login-account" name="username" value={name} onChange={(event) => setName(event.target.value)}
+              <label htmlFor="hosted-login-account">账号</label>
+              <input id="hosted-login-account" name="username" aria-label="网站账号" value={name} onChange={(event) => setName(event.target.value)}
                 autoComplete="username" autoCapitalize="none" required />
             </div>
             <div className="hosted-login__field">
-              <label htmlFor="hosted-login-password">网站密码</label>
-              <PasswordInput id="hosted-login-password" name="password" value={password} onChange={(event) => setPassword(event.target.value)}
+              <label htmlFor="hosted-login-password">密码</label>
+              <PasswordInput id="hosted-login-password" name="password" aria-label="网站密码" value={password} onChange={(event) => setPassword(event.target.value)}
                 autoComplete="current-password" iconToggle required />
             </div>
             {error && <p role="alert" className="hosted-login__error">{error}</p>}
-            <button className="hosted-login__submit" disabled={busy}>{busy ? "正在连接…" : "登录"}</button>
+            <button className="hosted-login__submit" disabled={busy}>{busy ? "正在连接…" : <>登录 <ArrowRight aria-hidden="true" /></>}</button>
           </form>
+          <button className="guest-return" disabled={busy} onClick={() => {
+            setPassword("");
+            setName("");
+            setError("");
+            setGuest(true);
+          }}>访客体验</button>
         </section>
-        <p className="hosted-login__privacy"><LockKeyhole size={17} aria-hidden="true" />双人私密手账</p>
       </div>
     </main>
   );

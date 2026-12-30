@@ -53,6 +53,8 @@ import { UsService } from "../src/core/service";
 import { Field } from "./Field";
 import { RecordEditor, moodOptions } from "./RecordEditor";
 import { SharedMemoryPhoto } from "./SharedMemoryPhoto";
+import { Duo, Signature, Spark } from "./Coast";
+import { InviteProvider, EditorInvite } from "./features/playground/Invitations";
 import { CoverCredits, JournalCover, PhotoReplyButton, WelcomeCover } from "./JournalCover";
 import { MealSlip, RecordPaper } from "./PaperObjects";
 import { canReplyToPhoto, finishPhotoPair, receiptOf, stampMeal, stampNames, type MealStamp } from "../src/core/keepsakes";
@@ -160,8 +162,10 @@ function currentWebRoute() {
   const record = next.record.kind === "new" && window.history.state?.usPhotoPage ? { kind: "new" as const, photo: true } : next.record;
   return recordRoute(record, background && !background.record ? background : webRoute("memories"));
 }
-export function App({ hosted }: { hosted?: { account: string; service: UsService; owner: boolean; signOut: () => Promise<void>; installation?: ReactNode } }) {
+export function App({ hosted }: { hosted?: { trial?: boolean; solo?: boolean; account: string; service: UsService; owner: boolean; signOut: () => Promise<void>; installation?: ReactNode } }) {
   const hostedService = hosted?.service;
+  const trial = hosted?.trial;
+  const preferences = trial ? sessionStorage : localStorage;
   const account = hosted?.account;
   const [service, setService] = useState<UsService | null>(hosted?.service ?? null);
   const [mode, setMode] = useState<"demo" | "personal">(hosted ? "personal" : "demo");
@@ -200,10 +204,10 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
   const [password, setPassword] = useState("");
   const [nickname, setNickname] = useState("");
   const [showCompanionship, setShowCompanionship] = useState(() =>
-    !!account && localStorage.getItem(`us.web.${account}.companionship`) !== "false",
+    !!account && preferences.getItem(`us.web.${account}.companionship`) !== "false",
   );
   const [showGalaxy, setShowGalaxy] = useState(() =>
-    !!account && localStorage.getItem(`us.web.${account}.memoryGalaxy`) !== "false",
+    !!account && preferences.getItem(`us.web.${account}.memoryGalaxy`) !== "false",
   );
   const [galaxy, setGalaxy] = useState<GalaxyView>({ zoom: 1, year: "", page: 0 });
   const galaxyScroll = useRef({ left: 0, top: 0 });
@@ -217,7 +221,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
   const welcomeMode = baseWelcomeMode === "welcome" && pairingForm ? pairingForm : baseWelcomeMode;
   const [unlockExpiresAt, setUnlockExpiresAt] = useState(0);
   const [rememberUnlockOnDevice, setRememberUnlockOnDevice] = useState(() =>
-    account ? allowsUnlockMemory(account) : false,
+    account && !trial ? allowsUnlockMemory(account) : false,
   );
   const [joinCode, setJoinCode] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
@@ -254,12 +258,12 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
   const [safetyCode, setSafetyCode] = useState("");
   const [invitation, setInvitation] = useState("");
   const [comment, setComment] = useState("");
-  const [dark, setDark] = useState(localStorage.getItem("us.theme") === "dark");
+  const [dark, setDark] = useState(() => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark");
   const [showExternalMap, setShowExternalMap] = useState(() =>
-    !!account && localStorage.getItem(`us.web.${account}.externalMap`) === "true",
+    !!account && preferences.getItem(`us.web.${account}.externalMap`) === "true",
   );
   const [showAiExperiment, setShowAiExperiment] = useState(() =>
-    !!account && localStorage.getItem(`us.web.${account}.aiExperiment`) === "true",
+    !!account && preferences.getItem(`us.web.${account}.aiExperiment`) === "true",
   );
   const close = useCallback(() => {
     authorizationAttempt.current++;
@@ -370,7 +374,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
     };
   }, [account, unlockExpiresAt, lockHostedSpace]);
   async function openSpace<T>(action: () => Promise<T>): Promise<T> {
-    if (!hostedService || !account) return action();
+    if (!hostedService || !account || trial) return action();
     const generation = unlockGeneration(account);
     const value = await action();
     const expiresAt = Date.now() + unlockDuration;
@@ -446,7 +450,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
   }, [toast]);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("us.theme", dark ? "dark" : "light");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0e182b" : "#ffffff");
   }, [dark]);
   useEffect(() => {
     document.documentElement.dataset.motion = reduceMotion ? "reduced" : "full";
@@ -612,9 +616,9 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
   const entries = service?.active ?? emptyEntries;
   const spaceMembers = service?.space?.members;
   const memberAvatars = [firstAvatar, secondAvatar].map((avatar, index) => ({
-    ...avatar, name: (spaceMembers?.[index] && service?.displayNames.get(spaceMembers[index])) || avatar.name,
+    ...avatar, name: (spaceMembers?.[index] && service?.displayNames.get(spaceMembers[index])) || (trial ? ["小禾", "小满"][index] : avatar.name),
   }));
-  const [myAvatar, partnerAvatar] = hosted && !hosted.owner
+  const [myAvatar, partnerAvatar] = spaceMembers?.[1] === service?.userId && !!service?.userId
     ? [memberAvatars[1], memberAvatars[0]] : memberAvatars;
   const relationship = entries.find(
     (e) => e.data.kind === "anniversary" && e.data.category === "relationship",
@@ -857,7 +861,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
           <Flower2 className="flower" size={40} />
           <h2>
             {welcomeMode === "unlock"
-              ? "欢迎回到我们的小世界"
+              ? "欢迎回来"
               : welcomeMode === "device"
                 ? "已加入双人空间"
               : welcomeMode === "create"
@@ -1013,7 +1017,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                   required
                 />
               </Field>
-              {account && <label className="unlock-memory-option">
+              {account && !trial && <label className="unlock-memory-option">
                 <input type="checkbox" checked={rememberUnlockOnDevice}
                   onChange={(event) => changeUnlockMemory(event.target.checked)} disabled={busy} />
                 <span>在此浏览器记住解锁 24 小时</span>
@@ -1202,27 +1206,34 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
     ) : (
       <Empty
         icon={<Feather />}
-        title="空白的一页，也有无限可能"
-        text="记下今天的小事，故事就从这里开始。"
+        title="第一篇，写给今天"
+        text="记下一句对话，或一张你想给对方看的照片。"
         action={() => edit("memory")}
         label="写下第一条回忆"
       />
     );
 
   return (
-    <div className="app-shell" data-revision={revision}>
+    <InviteProvider service={service} enabled={!!hosted && !hosted.solo && !!service.ready && service.space.status === "active" && spaceMembers?.length === 2}
+      room={route.play?.kind === "room" ? route.play.id : undefined} blocked={!!modal || busy}
+      editing={modal === "edit:memory" && !busy} dirty={() => editorDirty.current} notify={notify}
+      enter={id => visitPlay({ kind: "room", id })}>
+    <div className="app-shell" data-revision={revision} data-page={page} data-play={route.play?.kind}>
       <a className="journal-skip" href="#journal-main">跳到主要内容</a>
       <header className="journal-mast">
-        <button className="journal-brand" onClick={() => go("home")} aria-label="我们的小世界首页"><b>Us<span>.</span></b><span>我们的小世界</span></button>
+        <button className="journal-brand" onClick={() => go("home")} aria-label="我们的小世界首页"><Signature/></button>
         <nav className="journal-nav" aria-label="桌面主导航">
           {tabs.map(t => <button key={t.id} aria-current={(page === t.id || (page === "plans" && t.id === "interaction")) ? "page" : undefined}
             onClick={() => go(t.id)}>{t.label}</button>)}
         </nav>
         <div className="top-actions">
           <button className="icon-button" aria-label="隐私与安全" onClick={() => openSettingsPane("devices")}><ShieldCheck size={17}/></button>
-          <button className="icon-button" aria-label="切换深浅主题" onClick={() => setDark(v => !v)}>{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
+          <button className="icon-button" aria-label="切换深浅主题" onClick={() => {
+            setDark(!dark);
+            try { localStorage.setItem("us.theme", dark ? "light" : "dark"); } catch { /* Keep the session preference. */ }
+          }}>{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
           <button className="icon-button" aria-label="刷新" onClick={() => run(() => service.refresh(), "已经是最新的时光了")}><RefreshCw size={17} className={busy ? "spin" : ""}/></button>
-          <button className={`avatar small ${myAvatar.color}`} aria-label="打开我的空间" aria-current={page === "profile" ? "page" : undefined} onClick={() => go("profile")}>{[...myAvatar.name][0]}</button>
+          <button className={`avatar small ${myAvatar.color}`} aria-label="打开我的空间" aria-current={page === "profile" ? "page" : undefined} onClick={() => go("profile")}><Duo/></button>
         </div>
       </header>
       <main id="journal-main">
@@ -1285,11 +1296,11 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
               )}
             </section>
           )}
-          {page !== "home" && <div className="page-heading journal-heading">
-            <h1>{page === "memories" ? "我们的收藏册" : page === "interaction" ? "一起做点什么？" : page === "plans" ? "未来清单" : "我的空间"}</h1>
+          {page !== "home" && route.play?.kind !== "room" && <div className="page-heading journal-heading">
+            <h1>{page === "memories" ? "收藏册" : page === "interaction" ? "一起玩" : page === "plans" ? "未来清单" : "我的"}<Spark/></h1>
             <time dateTime={day}>{dateLabel(day)}</time>
           </div>}
-          {(page === "interaction" || page === "plans") && <nav className="journal-sections" aria-label="一起做的栏目">
+          {!route.play && (page === "interaction" || page === "plans") && <nav className="journal-sections" aria-label="一起做的栏目">
             <button aria-current={page === "interaction" ? "page" : undefined} onClick={() => go("interaction")}>一起玩耍</button>
             <button aria-current={page === "plans" ? "page" : undefined} onClick={() => go("plans")}>未来清单</button>
           </nav>}
@@ -1307,6 +1318,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
           {page === "home" && (
             <>
               <div className="journal-dateline">
+                <h2>今天<Sun aria-hidden="true" size={42} /></h2>
                 <time dateTime={day}>{dateLabel(day)}</time>
                 <div className="journal-byline side-space"><strong className="hero-avatars">{memberAvatars.map(x => x.name).join(" & ")}</strong></div>
                 <button type="button" disabled={readOnly} aria-label="设置恋爱开始日期" onClick={() => edit("relationship", relationship)}>
@@ -1520,9 +1532,9 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                     </button>
                   ))}
                 </div>
-                <button
+                {(memories.length > 0 || section !== "timeline") && <button
                   className="primary"
-                    disabled={readOnly}
+                  disabled={readOnly}
                   onClick={() => section === "album" ? openPhotoEditor() :
                     edit(
                       section === "capsules"
@@ -1539,7 +1551,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                     : section === "map"
                       ? "留下新足迹"
                       : section === "album" ? "收藏新照片" : "记一笔"}
-                </button>
+                </button>}
               </div>
               {section === "galaxy" && (!hosted || !showGalaxy) && (
                 <section className="card"><h2>回忆银河</h2>
@@ -1551,6 +1563,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
               )}
               {(["timeline", "album"].includes(section) || (section === "galaxy" && hosted && showGalaxy)) && (
                 <>
+                  {memories.length > 0 && <>
                   <div className="filter-row">
                     <div className="pills small">
                       {["全部", "共同回忆", ...(section === "galaxy" ? [] : ["私人日记"]), "收藏"].map((f) => (
@@ -1616,6 +1629,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                     </button>
                     </div>
                   </details>
+                  </>}
                   {section === "timeline" ? (
                     <MemoryPages key={`timeline:${memoryFilters}`} label="回忆时间轴" items={filteredMemories} render={showMemories} />
                   ) : section === "galaxy" ? (
@@ -2053,6 +2067,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
           {page === "interaction" && (
             <>
               {section !== "games" && <div className="toolbar">
+                <button type="button" className="text-button coast-back" onClick={() => go("interaction","games")}>← 一起玩</button>
                 <div className="pills">
                   {[
                     ["pet", "糯米的小屋"],
@@ -2155,7 +2170,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                   </div>
                 </>;
                 return hosted ? <Suspense fallback={route.play ? <p>正在打开双人游乐园…</p> : routines}>
-                  <Playground service={service} target={route.play} fallback={routines} navigate={visitPlay} openMemory={viewEntry} reduceMotion={reduceMotion} />
+                  <Playground service={service} addPhoto={openPhotoEditor} solo={hosted?.solo} target={route.play} fallback={routines} navigate={visitPlay} openMemory={viewEntry} reduceMotion={reduceMotion} />
                 </Suspense> : routines;
                 })()
               )}
@@ -2386,6 +2401,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
           {page === "profile" && (
             <div className="profile-layout">
               <section className="card profile-card">
+                <div className="coast-hammock" aria-hidden="true"/>
                 <span className={`avatar ${myAvatar.color} xlarge`}>{[...myAvatar.name][0]}</span>
                 <h2>{hosted || mode === "demo" ? myAvatar.name : "我的小角落"}</h2>
                 {hosted && service.space?.status === "active" && (
@@ -2394,10 +2410,9 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                     setModal("nickname");
                   }}>修改昵称</button>
                 )}
-                <p className="muted">愿每个平凡的日子，都有小小的喜欢。</p>
                 <span className="private-badge">
                   <LockKeyhole size={13} />{" "}
-                  {hosted ? "私密双人空间" : mode === "demo" ? "本机示例空间" : "本机加密空间"}
+                  {trial ? "临时双人体验空间" : hosted ? "私密双人空间" : mode === "demo" ? "本机示例空间" : "本机加密空间"}
                 </span>
                 <div className="profile-counts">
                   <div>
@@ -2510,9 +2525,9 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                   </button>
                 ))}
               </section>
-              <details className="card profile-preferences" open>
+              <details className="card profile-preferences">
                 <summary>偏好、离线与安装</summary>
-                {account && (
+                {account && !trial && (
                   <label className="motion-preference">
                     <span>本机密文缓存<small>断网时可用本机口令查看最近 24 小时内缓存的日记和照片。</small></span>
                     <input type="checkbox" checked={service.cipherCacheEnabled} disabled={busy}
@@ -2537,7 +2552,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
                 )}
                 {account && (
                   <label className="motion-preference">
-                    <span>回忆银河<small>在「时光」查看共同回忆的照片星图</small></span>
+                    <span>回忆银河<small>在收藏册查看共同回忆的照片星图</small></span>
                     <input type="checkbox" checked={showGalaxy} onChange={(event) => {
                       const next = event.target.checked;
                       void run(async () => {
@@ -2632,6 +2647,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
           wide
         >
           {readOnly && <p role="status">空间已进入只读期。撤销关闭后可继续编辑。</p>}
+          {modal === "edit:memory" && <EditorInvite/>}
           <div inert={readOnly}>
             <RecordEditor
               key={editing?.id ?? (photoEditor ? "new-photo" : modal)}
@@ -2656,7 +2672,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
             void run(async () => { await service.saveDisplayName(nickname); close(); }, "昵称已保存");
           }}>
             <Field label="共同空间显示的昵称">
-              <input value={nickname} disabled={busy || readOnly} maxLength={32} placeholder={hosted?.owner ? firstAvatar.name : secondAvatar.name}
+              <input value={nickname} disabled={busy || readOnly} maxLength={32} placeholder={myAvatar.name}
                 onChange={(event) => setNickname(event.target.value)} />
             </Field>
             <button className="primary full" disabled={busy || readOnly}>保存昵称</button>
@@ -3322,6 +3338,7 @@ export function App({ hosted }: { hosted?: { account: string; service: UsService
         </Modal>
       )}
     </div>
+    </InviteProvider>
   );
 }
 

@@ -20,6 +20,8 @@ export interface RoomHeader {
   stage: PlayStage;
   mode: ActivityMode;
   seedMode?: ActivityMode;
+  /** A paired invitation was accepted by both players. */
+  direct?: boolean;
   supportsAsync?: boolean;
   status: RoomStatus;
   ready: Seat[];
@@ -98,7 +100,20 @@ export interface WorkHeader {
   envelope: Envelope;
 }
 
+export interface PlayInvitation {
+  id: string;
+  sender: string;
+  recipient: string;
+  expiresAt: number;
+  state: "pending" | "accepted" | "declined" | "cancelled";
+  existing: boolean;
+  room: RoomHeader;
+}
+
 export const playActions = {
+  invite: "play.invite",
+  inbox: "play.inbox",
+  respond: "play.respond",
   config: "play.config",
   create: "play.createRoom",
   list: "play.listRooms",

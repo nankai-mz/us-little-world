@@ -12,7 +12,7 @@ import { AppError } from "../core/types";
 import { createPlayApi } from "./activities/api";
 import { collections as playCollections } from "./activities/store";
 import { attachPlayGateway } from "./realtime/gateway";
-import { playIdPattern } from "../features/play-core/protocol";
+import { playActions, playIdPattern } from "../features/play-core/protocol";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const derive = promisify(scrypt);
@@ -89,6 +89,7 @@ const html = (await readFile("dist/index.html", "utf8")).replace("<head>",
   '<head><meta name="us-web-hosted" content="1"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/assets/icon-192.png">');
 type DeviceBinding = { spaceId: string; deviceId: string };
 type WebSession = {
+  trialPassword?: string;
   account: string;
   expiresAt: number;
   challenges: Map<string, DeviceBinding & { expiresAt: number }>;
@@ -145,12 +146,12 @@ if (workerSource && manifest) {
   }
   const illustrations = ["coffee", "favicon", "flower", "pet-room", "sea", "sunset"].map((name) => `/assets/${name}.svg`);
   for (const path of [...illustrations, "/assets/journal-flower.jpg", "/assets/journal-lake.jpg", "/assets/icon-192.png", "/assets/icon-512.png", ...immutableAssets]) publicAssets.add(path);
-  const assets = [...publicAssets].sort();
   publicAssets.add("/assets/mochi.png");
   publicAssets.add("/assets/mochi-parts.png");
   publicAssets.add("/assets/mochi-vases.png");
   publicAssets.add("/assets/mochi-icons.png");
   publicAssets.add("/assets/mochi-room.png");
+  const assets = [...publicAssets].sort();
   const digest = createHash("sha256").update(offlineShell).update(workerSource).update(manifest);
   for (const file of assets) digest.update(file).update(await readFile(resolve("dist", "." + file)));
   serviceWorker = `self.US_PUBLIC_BUILD = ${JSON.stringify({
@@ -197,7 +198,7 @@ const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, as
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
-  const socketSource = play.realtime ? " " + origin.origin.replace(/^http/, "ws") : "";
+  const socketSource = " " + origin.origin.replace(/^http/, "ws");
   response.setHeader("Content-Security-Policy", `default-src 'self'; connect-src 'self' blob:${socketSource}; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
   if (origin.protocol === "https:") response.setHeader("Strict-Transport-Security", "max-age=15552000");
   const path = (request.url || "").split("?")[0];
@@ -243,12 +244,20 @@ const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, as
       json(response, 200, { account, owner: account === owner });
       return;
     }
-    if (request.method !== "POST" || !["/api/login", "/api/logout", "/api/space"].includes(path)) {
+    if (request.method !== "POST" || !["/api/login", "/api/logout", "/api/space", "/api/trial/start", "/api/trial/join", "/api/trial/end", "/api/trial/space"].includes(path)) {
       fail(response, 404, "NOT_FOUND", "页面不存在");
       return;
     }
     if (request.headers.origin !== origin.origin || !/^application\/json(?:;|$)/i.test(request.headers["content-type"] || "")) {
       fail(response, 403, "ORIGIN_REQUIRED", "请从网站页面发起请求");
+      return;
+    }
+    if (path.startsWith("/api/trial/")) {
+      await handleTrial(path, request, response);
+      return;
+    }
+    if (request.headers["x-us-trial"] !== undefined) {
+      fail(response, 401, "INVALID_SESSION", "体验凭证仅限体验空间使用");
       return;
     }
     if (path === "/api/login") {
@@ -293,6 +302,38 @@ const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, as
       json(response, 200, { account: null, owner: false });
       return;
     }
+    await handleSpace(request, response, token, { sessions, owner, api, play, gateway });
+  } catch (error) {
+    if (error instanceof SyntaxError || (error instanceof Error && ["BODY_LIMIT", "INVALID_JSON"].includes(error.message))) {
+      if (!response.destroyed) fail(response, 400, "INVALID_REQUEST", "请求格式或大小不正确");
+      return;
+    }
+    const requestId = randomBytes(8).toString("hex");
+    logFailure("website-request", error, requestId);
+    if (!response.headersSent) {
+      response.setHeader("X-Request-ID", requestId);
+      fail(response, 500, "INTERNAL_ERROR", "服务暂时不可用");
+    }
+    else response.end();
+  }
+});
+const memberSockets = createServer();
+const gateway = play.realtime ? attachPlayGateway(memberSockets, origin.origin, play, (request) => {
+  const token = sessionToken(request);
+  const session = sessions.get(token);
+  const binding = session?.binding;
+  if (!session || !binding) return null;
+  return {
+    actor: { ...binding, accountId: hash(`Us/web/account/${session.account}`) },
+    valid: () => sessions.get(token) === session && session.expiresAt > Date.now() && session.binding === binding,
+  };
+}) : null;
+
+type Scope = { sessions: Map<string, WebSession>; owner: string; api: typeof api; play: typeof play; gateway: typeof gateway };
+async function handleSpace(request: IncomingMessage, response: ServerResponse, token: string, scope: Scope) {
+    const { sessions, owner, api, play, gateway } = scope;
+    const session = sessions.get(token);
+    const account = session?.account;
     if (!session || !account || request.headers["x-us-account"] !== account) {
       fail(response, 401, "AUTH_REQUIRED", "请先登录网站");
       return;
@@ -369,7 +410,7 @@ const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, as
         return;
       }
       window.count++;
-      if (!await passwordMatches(account, password)) {
+      if (session.trialPassword ? password !== session.trialPassword : !await passwordMatches(account, password)) {
         fail(response, 403, "INVALID_PASSWORD", "网站密码不正确");
         return;
       }
@@ -403,36 +444,114 @@ const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, as
       const reply = await play.call({ accountId: userId, spaceId: binding!.spaceId, deviceId: binding!.deviceId },
         action, input, () => sessions.get(token) === session && session.expiresAt > Date.now() && session.binding === binding);
       json(response, 200, reply);
+      if (gateway && reply.success && (action === playActions.invite || action === playActions.respond))
+        void gateway.inbox(binding!.spaceId);
       if (gateway && reply.success && action.startsWith("play.") &&
         typeof input.roomId === "string" && playIdPattern.test(input.roomId) && action !== "play.getRoom")
         void gateway.changed(input.roomId);
       return;
     }
     json(response, 200, await api(userId, action, input));
-  } catch (error) {
-    if (error instanceof SyntaxError || (error instanceof Error && ["BODY_LIMIT", "INVALID_JSON"].includes(error.message))) {
-      if (!response.destroyed) fail(response, 400, "INVALID_REQUEST", "请求格式或大小不正确");
-      return;
-    }
-    const requestId = randomBytes(8).toString("hex");
-    logFailure("website-request", error, requestId);
-    if (!response.headersSent) {
-      response.setHeader("X-Request-ID", requestId);
-      fail(response, 500, "INTERNAL_ERROR", "服务暂时不可用");
-    }
-    else response.end();
-  }
-});
-const gateway = play.realtime ? attachPlayGateway(server, origin.origin, play, (request) => {
-  const token = sessionToken(request);
-  const session = sessions.get(token);
-  const binding = session?.binding;
-  if (!session || !binding) return null;
-  return {
-    actor: { ...binding, accountId: hash(`Us/web/account/${session.account}`) },
-    valid: () => sessions.get(token) === session && session.expiresAt > Date.now() && session.binding === binding,
+}
+
+// Each trial owns its storage, device bindings and realtime peers. No cookie fallback.
+type Trial = Scope & {
+  sockets: ReturnType<typeof createServer>;
+  expiresAt: number;
+  inviteHash?: string;
+  joinUntil: number;
+  lastSeen: number;
+  close: () => void;
+};
+const trials = new Set<Trial>();
+const trialSecret = () => randomBytes(32).toString("hex");
+function trialKey(value: unknown) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? hash(value) : "";
+}
+function findTrial(key: string) {
+  return [...trials].find(t => t.sessions.has(key) && Date.now() < t.expiresAt);
+}
+function addSeat(t: Trial, account = "try_" + deps.id().slice(0, 20)) {
+  const token = trialSecret();
+  const password = trialSecret().slice(0, 16) + "Z9!";
+  t.sessions.set(hash(token), { account, expiresAt: t.expiresAt, challenges: new Map(), trialPassword: password });
+  return { account, token, password, owner: account === t.owner, expiresAt: t.expiresAt };
+}
+function newTrial() {
+  const store = openWebRepository(":memory:");
+  const sockets = createServer();
+  const sessions = new Map<string, WebSession>();
+  const play = createPlayApi(store.playRepository, "playground,async_games,shared_canvas,realtime_games,creative_worlds",
+    Date.now, hash, error => logFailure("trial-play", error));
+  const ttl = 86400000;
+  const trial: Trial = {
+    sockets, sessions, play, lastSeen: Date.now(), owner: "try_" + deps.id().slice(0, 20),
+    expiresAt: Date.now() + ttl, joinUntil: Date.now() + 600000,
+    api: createApi({ ...deps, ...store, playMediaEnabled: true }),
+    gateway: attachPlayGateway(sockets, origin.origin, play, request => {
+      const key = trialKey(request.headers["sec-websocket-protocol"]?.slice(6));
+      const session = sessions.get(key);
+      const binding = session?.binding;
+      if (!session || !binding) return null;
+      return { actor: { ...binding, accountId: hash(`Us/web/account/${session.account}`) },
+        valid: () => sessions.get(key) === session && session.binding === binding && Date.now() < session.expiresAt };
+    }),
+    close() {
+      if (!trials.delete(trial)) return;
+      clearTimeout(timer);
+      for (const seat of sessions.values()) reauthAttempts.delete(seat.account);
+      sessions.clear();
+      trial.gateway?.close();
+      store.close();
+    },
   };
-}) : null;
+  const timer = setTimeout(trial.close, ttl);
+  timer.unref();
+  trials.add(trial);
+  return trial;
+}
+let starts: number[] = [];
+async function handleTrial(path: string, request: IncomingMessage, response: ServerResponse) {
+  if (path === "/api/trial/start") {
+    const { mode } = await readJson(request, 256);
+    if (mode !== "solo" && mode !== "duo") return fail(response, 400, "INVALID_REQUEST", "请选择体验方式");
+    starts = starts.filter(time => time > Date.now() - 60000);
+    // Reclaim abandoned sessions under pressure, never evict a recently active pair.
+    for (const t of trials) {
+      if (Date.now() > t.expiresAt || (t.inviteHash && Date.now() > t.joinUntil) ||
+        (trials.size >= 12 && Date.now() - t.lastSeen > 3600000)) t.close();
+    }
+    if (trials.size >= 12 || starts.length >= 10) return fail(response, 429, "BUSY", "体验空间繁忙，请稍后再试");
+    starts.push(Date.now());
+    const t = newTrial();
+    const seats = [addSeat(t, t.owner)];
+    const invite = mode === "duo" ? trialSecret() : undefined;
+    if (invite) t.inviteHash = hash(invite);
+    else seats.push(addSeat(t));
+    return json(response, 200, { seats, invite });
+  }
+  if (path === "/api/trial/join") {
+    const key = trialKey((await readJson(request, 256)).invite);
+    const t = [...trials].find(t => t.inviteHash === key && Date.now() < t.joinUntil);
+    if (!t) return fail(response, 403, "INVALID_INVITE", "体验邀请已使用或过期");
+    delete t.inviteHash;
+    return json(response, 200, { seats: [addSeat(t)] });
+  }
+  const key = trialKey(request.headers["x-us-trial"]);
+  const t = findTrial(key);
+  if (!t) return fail(response, 401, "EXPIRED", "体验已结束");
+  if (path === "/api/trial/end") {
+    t.close();
+    return json(response, 200, {});
+  }
+  t.lastSeen = Date.now();
+  await handleSpace(request, response, key, t);
+}
+server.on("upgrade", (request, socket, head) => {
+  const protocol = request.headers["sec-websocket-protocol"];
+  const target = protocol?.startsWith("trial.") ? findTrial(trialKey(protocol.slice(6)))?.sockets : memberSockets;
+  if (!target?.emit("upgrade", request, socket, head)) socket.destroy();
+});
 server.listen(port, "127.0.0.1", () => {
   console.log(`网站已启动 http://127.0.0.1:${port}/`);
   maintain();
@@ -440,6 +559,7 @@ server.listen(port, "127.0.0.1", () => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     clearInterval(maintenance);
+    for (const t of trials) t.close();
     gateway?.close();
     server.close(() => void Promise.resolve(maintenanceRun).finally(files.close));
     server.closeIdleConnections();

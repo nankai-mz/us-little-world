@@ -45,6 +45,8 @@ function DrawGuess({ props }: { props: Props }) {
   const draw = round.author === seat;
   const [word, setWord] = useState("");
   const [duration, setDuration] = useState(90);
+  const [batch, setBatch] = useState(0);
+  function resetBank() { setBatch(0); setWord(""); }
   const [difficulty, setDifficulty] = useState<keyof typeof publicPrompts>("容易");
   const [bank, setBank] = useState<"public" | "shared">("public");
   const [guess, setGuess] = useState("");
@@ -73,7 +75,8 @@ function DrawGuess({ props }: { props: Props }) {
 
   const words = bank === "public" ? publicPrompts[difficulty] : props.shared.filter(({ data }) => data.kind === "memory")
     .slice(0, 24).map(({ data }) => data.title);
-  const selectedWord = word.trim() || words[0];
+  const suggestions = Array.from({ length: Math.min(3, words.length) }, (_, i) => words[(batch * 3 + i) % words.length]);
+  const selectedWord = word.trim() || suggestions[0];
 
   if (!round.secret) return draw && !disabled ? <form className="play-fields" onSubmit={(event) => {
     event.preventDefault();
@@ -85,20 +88,28 @@ function DrawGuess({ props }: { props: Props }) {
       } catch (error) { props.report(error); }
     })();
   }}>
-    <h3>第 {roundId} 轮的题目</h3>
+    <h3>第 {roundId} 轮 · 你想画什么？</h3>
+    <div className="coast-words">
+      {suggestions.map((item, i) => <button key={i} type="button" aria-pressed={selectedWord === item}
+        onClick={() => setWord(item)}>{item}</button>)}
+      {words.length > 3 && <button type="button" className="text-button"
+        onClick={() => { setBatch(n => n + 1); setWord(""); }}>换一批</button>}
+    </div>
+    <details className="play-custom"><summary>题库与时长 · {bank === "public" ? difficulty : "共同回忆"} · {duration} 秒</summary>
     <div className="play-fields play-split">
-      <label>题库<select value={bank} onChange={(event) => setBank(event.target.value === "shared" ? "shared" : "public")}>
+      <label>题库<select value={bank} onChange={(event) => { resetBank(); setBank(event.target.value === "shared" ? "shared" : "public"); }}>
         <option value="public">公共词库</option><option value="shared">共同回忆</option>
       </select></label>
-      {bank === "public" && <label>难度<select value={difficulty} onChange={(event) => setDifficulty(event.target.value as typeof difficulty)}>
+      {bank === "public" && <label>难度<select value={difficulty} onChange={(event) => { resetBank(); setDifficulty(event.target.value as typeof difficulty); }}>
         {Object.keys(publicPrompts).map((name) => <option key={name}>{name}</option>)}
       </select></label>}
       <label>画图时间<select value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
         {[60, 90, 120].map((value) => <option value={value} key={value}>{value} 秒</option>)}
       </select></label>
     </div>
+    </details>
     <label>自定义或从词库选题<input list="play-words" value={word} maxLength={100}
-      placeholder={words[0] ?? "输入自己的题目"} onChange={(event) => setWord(event.target.value)} /></label>
+      placeholder={suggestions[0] ?? "输入自己的题目"} onChange={(event) => setWord(event.target.value)} /></label>
     <datalist id="play-words">
       {words.map((item, index) => <option value={item} key={index} />)}
     </datalist>

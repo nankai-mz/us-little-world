@@ -18,6 +18,7 @@ function launchPlayBrowser(certificatePin: string) {
 
 async function openActivity(a: Page, b: Page, origin: string, path: string, title: string) {
   await a.goto(origin + path);
+  await a.locator(".play-custom summary").click();
   if (path.endsWith("/c19")) await a.getByLabel("故事标题").fill(title);
   else await a.getByLabel("房间名称").fill(title);
   await a.getByRole("button", { name: "创建双人房间" }).click();
@@ -135,7 +136,9 @@ test("两位成员经 HTTPS 玩六种错峰玩法，断网补发并收藏同一�
     await b.getByRole("button", { name: "H9 空位" }).click();
     await expect(b.getByRole("button", { name: "H9 白棋" })).toBeVisible();
     await aContext.setOffline(false);
+    await a.getByText("房间设置", { exact:true }).click();
     await a.getByRole("button", { name: "刷新进度" }).click();
+    await a.getByText("房间设置", { exact:true }).click();
     await expect(a.getByRole("button", { name: "H9 白棋" })).toBeVisible();
     await aContext.setOffline(true);
     await a.getByRole("button", { name: "I8 空位" }).click();
@@ -634,6 +637,11 @@ test("画猜同步橡皮操作，画者回房后自动揭晓猜中与超时结�
     await openActivity(a, b, origin, "/app/play/games/g01", "笔迹擦除与重连画猜");
     const room = a.url();
     await b.getByRole("button", { name: "我准备好了" }).click();
+    await expect(a.getByRole("button", { name:"热气球" })).toHaveAttribute("aria-pressed", "true");
+    await a.getByRole("button", {name:"换一批"}).click();
+    await a.getByRole("button", {name:"生日蛋糕"}).click();
+    await expect(a.getByLabel("自定义或从词库选题")).toHaveValue("生日蛋糕");
+    await a.getByText(/^题库与时长/).click();
     const bank = a.getByRole("combobox", { name: /^题库/ });
     await expect(bank).toHaveValue("public");
     await expect(a.locator("#play-words option[value='共同词库试验']")).toHaveCount(0);
@@ -716,6 +724,7 @@ test("画猜同步橡皮操作，画者回房后自动揭晓猜中与超时结�
 
     await a.getByRole("button", { name: "换人画下一轮" }).click();
     await b.getByLabel("自定义或从词库选题").fill("雨幕");
+    await b.getByText(/^题库与时长/).click();
     await b.getByLabel("画图时间").selectOption("60");
     await b.getByRole("button", { name: "开始画这一轮" }).click();
     await expect(b.getByText("你要画的题目　雨幕")).toBeVisible();
@@ -733,6 +742,68 @@ test("画猜同步橡皮操作，画者回房后自动揭晓猜中与超时结�
   }
 });
 
+test("站内邀约可撤回、拒绝和接受，双端自动开火后可换岗", async () => {
+  test.setTimeout(90000);
+  const fixture = await startReleaseFixture("playground,shared_canvas,realtime_games");
+  const { origin, accounts, certificatePin } = fixture;
+  const browser = await launchPlayBrowser(certificatePin);
+  try {
+    const first = await browser.newPage({ viewport: { width: 360, height: 800 }, ignoreHTTPSErrors: true });
+    const second = await browser.newPage({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true });
+    await pair(first, second, origin, accounts);
+    await first.goto(origin + "/app/play");
+    await second.goto(origin + "/app/home");
+    const invite = first.getByRole("button", { name:"邀请对方", exact:true });
+    const accept = second.getByRole("button", { name:"接受", exact:true });
+    await expect(invite).toBeInViewport();
+    await invite.click();
+    await expect(accept).toBeVisible();
+    await first.getByRole("button", {name:"取消邀请"}).click();
+    await expect(accept).toHaveCount(0);
+    await invite.click();
+    await second.getByRole("button", {name:"婉拒"}).click();
+    await expect(invite).toBeVisible();
+    await second.getByRole("button", { name:/写一篇日记/ }).click();
+    await second.getByLabel("这一页的小标题").fill("把草稿留到明天");
+    await expect(second.getByText("已在本机加密保存草稿")).toBeVisible();
+    await invite.click();
+    await expect(accept).toBeInViewport();
+    await accept.click();
+    for (const p of [first, second]) {
+      await expect(p.locator(".kitchen-board")).toBeVisible({ timeout: 12000 });
+      await expect(p.locator("[data-action=station]")).toBeInViewport();
+      await expect(p.locator(".journal-mobile")).not.toBeVisible();
+      await expect(p.getByText("复制链接")).toHaveCount(0);
+    }
+    expect(second.url()).toBe(first.url());
+    const step = async (p: Page, name: string) => {
+      const button = p.locator("[data-action=station]");
+      await expect(button).toHaveText(name);
+      await button.click();
+    };
+    await step(second, "先热锅");
+    for (const name of ["去食材架","拿蘑菇","去水池","清洗","去案板","切片","去交接台","递过去"]) await step(first, name);
+    for (const name of ["接过来","去灶台","翻炒","去装盘窗口","装盘"]) await step(second, name);
+    await first.getByRole("button", {name:"换岗再来"}).click();
+    await expect(second.getByText(/我备菜/)).toBeVisible();
+    await expect(first.getByText(/我掌勺/)).toBeVisible();
+    await second.goto(origin + "/app/memories/new");
+    await expect(second.getByLabel("这一页的小标题")).toHaveValue("把草稿留到明天");
+    const resume = first.getByRole("button", { name: "继续活动" });
+    await expect(resume).toBeVisible({ timeout: 16000 });
+    await expect(resume).toBeDisabled();
+    const frozen = await first.locator(".kitchen-time").textContent();
+    await second.goto(first.url());
+    await expect(resume).toBeEnabled();
+    await expect(second.locator(".kitchen-time")).toHaveText(frozen!);
+    await resume.click();
+    await expect(second.getByRole("button", { name: "暂停活动" })).toBeVisible();
+  } finally {
+    await browser.close();
+    await fixture.close();
+  }
+});
+
 test("双人厨房在断线与暂停后恢复交接，并为一份订单只装盘一次", async () => {
   test.setTimeout(90000);
   const fixture = await startReleaseFixture("playground,shared_canvas,realtime_games");
@@ -742,7 +813,7 @@ test("双人厨房在断线与暂停后恢复交接，并为一份订单只装�
     const a = await (await browser.newContext({ viewport: { width: 1280, height: 850 }, ignoreHTTPSErrors: true })).newPage();
     const b = await (await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true })).newPage();
     const start = (page: Page) => page.getByRole("button", { name: "开始备菜", exact: true });
-    const useStation = (page: Page) => page.getByRole("button", { name: "使用当前站点" });
+    const useStation = (page: Page) => page.locator("[data-action=station]");
     const ready = a.getByText("实时连接已就绪");
     const move = async (page: Page, ...steps: string[]) => {
       for (const name of steps) await page.getByRole("button", { name, exact: true }).click();
@@ -797,11 +868,11 @@ test("双人厨房在断线与暂停后恢复交接，并为一份订单只装�
     await useStation(b).click();
 
     await Promise.all([a, b].map(async (site) => {
-      await expect(site.getByText("这份清炒蘑菇可以上桌了")).toBeVisible();
+      await expect(site.getByText("清炒蘑菇，上桌啦！")).toBeVisible();
       await site.reload();
       await expect(site.getByText(/已装盘 1 \/ 1 · 交接台 空/)).toBeVisible();
       await expect(site.getByText("我手里：空")).toBeVisible();
-      await expect(useStation(site)).toBeDisabled();
+      await expect(useStation(site)).toHaveCount(0);
     }));
   } finally {
     await browser.close();

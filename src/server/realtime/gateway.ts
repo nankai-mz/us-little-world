@@ -23,6 +23,26 @@ export function attachPlayGateway(
 ) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false, autoPong: false });
   const peers = new Set<Peer>();
+  const departures = new Map<string, ReturnType<typeof setTimeout>>();
+  let closed = false;
+
+  function updateDeparture(roomId: string) {
+    if (closed || roomId === "inbox") return;
+    const missing = () => !closed && new Set([...peers].filter(p => p.roomId === roomId &&
+      p.seat !== undefined && p.valid() && p.socket.readyState === WebSocket.OPEN).map(p => p.seat)).size < 2;
+    const pending = departures.get(roomId);
+    if (!missing()) {
+      clearTimeout(pending);
+      departures.delete(roomId);
+    } else if (!pending) {
+      const timer = setTimeout(async () => {
+        departures.delete(roomId);
+        if (await api.pauseUnattended(roomId, missing)) await changed(roomId);
+      }, 8000);
+      timer.unref();
+      departures.set(roomId, timer);
+    }
+  }
 
   function send(peer: Peer, event: SocketEvent) {
     if (peer.socket.readyState !== WebSocket.OPEN) return;
@@ -48,6 +68,7 @@ export function attachPlayGateway(
   }
 
   async function presence(roomId: string) {
+    if (roomId === "inbox") return;
     const authorized = await authorizedPeers(roomId);
     const seats = [...new Set(authorized.map(({ seat }) => seat!))].sort();
     for (const peer of authorized) send(peer, { type: "room.presence", seats });
@@ -76,7 +97,7 @@ export function attachPlayGateway(
   }
 
   server.on("upgrade", (request, socket, head) => {
-    const match = /^\/ws\/play\?room=([a-f0-9]{32})$/.exec(request.url ?? "");
+    const match = /^\/ws\/play\?room=([a-f0-9]{32}|inbox)$/.exec(request.url ?? "");
     if (!api.realtime || !match) return reject(socket, "404 Not Found");
     if (request.headers.origin !== origin) return reject(socket, "403 Forbidden");
     const connection = authenticate(request);
@@ -95,7 +116,7 @@ export function attachPlayGateway(
       ws.on("close", () => {
         clearTimeout(deadline);
         peers.delete(peer);
-        if (peer.seat !== undefined) void presence(roomId);
+        if (peer.seat !== undefined) { updateDeparture(roomId); void presence(roomId); }
       });
       ws.on("message", async (raw, binary) => {
         // A client sends one request at a time and waits for its acknowledgement.
@@ -106,6 +127,7 @@ export function attachPlayGateway(
         let message: Record<string, unknown>;
         try { message = object(JSON.parse(raw.toString())); }
         catch { ws.close(1008, "Invalid room message"); return; }
+        if (roomId === "inbox" && message.type !== "room.join") { ws.close(1008, "Read-only inbox"); return; }
         if (message.type === "canvas.preview") {
           if (peer.seat === undefined) { ws.close(1008, "Device verification required"); return; }
           void relayPreview(peer, message.preview).catch(() => {});
@@ -120,6 +142,7 @@ export function attachPlayGateway(
             peer.seat = await api.authorizeSocket(peer.actor, roomId, peer.valid, { nonce, signature: message.signature });
             clearTimeout(deadline);
             send(peer, { type: "room.joined", seat: peer.seat });
+            updateDeparture(roomId);
             void presence(roomId);
           } else if (message.type === "op.submit") {
             const operation = object(message.operation) as unknown as PlayOperation;
@@ -161,7 +184,15 @@ export function attachPlayGateway(
   heartbeat.unref();
   return {
     changed,
+    async inbox(spaceId: string) {
+      // Only invalidate. Never relay a member's invitation to a different space or disclose presence.
+      for (const peer of await authorizedPeers("inbox"))
+        if (peer.actor.spaceId === spaceId) send(peer, { type: "room.changed" });
+    },
     close() {
+      closed = true;
+      for (const timer of departures.values()) clearTimeout(timer);
+      departures.clear();
       clearInterval(heartbeat);
       for (const peer of peers) peer.socket.terminate();
       wss.close();

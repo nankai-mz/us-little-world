@@ -4,8 +4,9 @@ import { signPlaySocket, type CanvasRelay, type SocketEvent } from "../../../src
 
 export function connectRoomSocket(
   roomId: string, secrets: Secrets, current: () => boolean,
-  callbacks: { ready: (ready: boolean) => void; presence: (seats: Seat[]) => void; changed: () => void;
+  callbacks: { ready: (ready: boolean) => void; presence: (seats: Seat[]) => void; changed: (receipt?: OperationReceipt, operation?: PlayOperation) => void;
     error: (error: AppError) => void; preview: (value: CanvasRelay) => void },
+  trialToken?: string,
 ) {
   const url = new URL("/ws/play", location.origin);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -29,8 +30,8 @@ export function connectRoomSocket(
   }
 
   function connect() {
-    if (stopped || !current()) return;
-    const ws = socket = new WebSocket(url);
+    if (stopped || !current() || document.hidden || socket && socket.readyState <= WebSocket.OPEN) return;
+    const ws = socket = new WebSocket(url, trialToken ? ["trial." + trialToken] : []);
     ws.onmessage = ({ data }) => {
       if (socket !== ws || stopped || !current() || typeof data !== "string") return;
       let event: SocketEvent;
@@ -52,7 +53,7 @@ export function connectRoomSocket(
           if (verified) callbacks.presence(event.seats);
           break;
         case "room.changed":
-          if (verified) callbacks.changed();
+          if (verified) callbacks.changed(event.receipt, event.operation);
           break;
         case "canvas.preview":
           if (verified) callbacks.preview(event.preview);
@@ -80,6 +81,17 @@ export function connectRoomSocket(
     };
   }
 
+  function visibility() {
+    if (!document.hidden) { window.clearTimeout(timer); connect(); return; }
+    window.clearTimeout(timer);
+    if (socket) {
+      const previous = socket;
+      socket = undefined;
+      disconnected();
+      previous.close();
+    }
+  }
+  document.addEventListener("visibilitychange", visibility);
   connect();
   return {
     ready: () => verified && socket?.readyState === WebSocket.OPEN,
@@ -106,6 +118,7 @@ export function connectRoomSocket(
     },
     close() {
       stopped = true;
+      document.removeEventListener("visibilitychange", visibility);
       if (timer !== undefined) window.clearTimeout(timer);
       disconnected();
       socket?.close();

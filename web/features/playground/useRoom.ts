@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppError } from "../../../src/core/types";
-import { playActions, type PlayOperation, type Seat } from "../../../src/features/play-core/protocol";
+import { playActions, type PlayOperation, type OperationReceipt, type Seat } from "../../../src/features/play-core/protocol";
 import { canRebase, type GameCommand } from "../../../src/features/play-core/game";
 import type { StrokePreview } from "../../../src/features/canvas-core/canvas";
 import { isRetryablePlayError, type PlayClient, type RoomView } from "./client";
@@ -38,6 +38,7 @@ export function useRoom(client: PlayClient, id: string) {
   const load = useCallback(function refresh(fresh = false): Promise<RoomView> {
     if (request.current) return fresh ? request.current.catch(() => {}).then(() => refresh()) : request.current;
     request.current = client.readRoom(id, current.current).then((value) => {
+      if (current.current && current.current.room.revision > value.room.revision) return current.current;
       current.current = value;
       if (mounted.current) {
         setView(value);
@@ -57,6 +58,18 @@ export function useRoom(client: PlayClient, id: string) {
     }).finally(() => { request.current = null; });
     return request.current;
   }, [client, id]);
+
+  const advance = useCallback((ack: OperationReceipt, action: PlayOperation) => {
+    if (!current.current || !mounted.current) return false;
+    try {
+      const next = client.advance(current.current, ack, action);
+      if (!next) return false;
+      current.current = next;
+      setView(next);
+      setConnected(true);
+      return true;
+    } catch { return false; }
+  }, [client]);
 
   const report = useCallback((failure: unknown) => {
     if (mounted.current) setError(playError(failure));
@@ -80,9 +93,9 @@ export function useRoom(client: PlayClient, id: string) {
     let candidate = item;
     for (let attempt = 0; ; attempt++) {
       try {
-        if (socket.current?.ready()) await socket.current.send(candidate);
-        else await client.send(candidate);
+        const ack = socket.current?.ready() ? await socket.current.send(candidate) : await client.send(candidate);
         updatePending(null);
+        if (advance(ack, candidate)) return;
         break;
       } catch (failure) {
         if (!(failure instanceof AppError && failure.code === "REVISION_CONFLICT") || !rebase) {
@@ -98,12 +111,19 @@ export function useRoom(client: PlayClient, id: string) {
           retryOnPoll.current = isRetryablePlayError(error);
           throw error;
         });
-        candidate = await client.rebase(latest, item);
+        try {
+          candidate = await client.rebase(latest, item);
+        } catch (error) {
+          // The server explicitly rejected this tap and we read the new order. Avoid wedging the controls.
+          if (latest.game.id === "g04" && error instanceof AppError &&
+            ["REVISION_CONFLICT", "INVALID_MOVE"].includes(error.code)) updatePending(null);
+          throw error;
+        }
         updatePending(candidate);
       }
     }
     try { await load(true); } catch (failure) { report(failure); }
-  }, [client, load, report, updatePending]);
+  }, [advance, client, load, report, updatePending]);
 
   useEffect(() => {
     mounted.current = true;
@@ -144,7 +164,11 @@ export function useRoom(client: PlayClient, id: string) {
         setPresence(seats);
         if (seats.length < 2) setPreview(null);
       },
-      changed: () => { if (!mutating.current) void load(true).catch(report); },
+      changed: (ack, op) => {
+        if (ack && op && advance(ack, op)) return;
+        if (ack && current.current && ack.revision <= current.current.room.revision) return;
+        if (!mutating.current || op) void load(true).catch(report);
+      },
       error: report,
       preview: (data) => {
         if (!current.current || current.current.room.status !== "active") return;
@@ -156,7 +180,7 @@ export function useRoom(client: PlayClient, id: string) {
       },
     });
     return () => { socket.current?.close(); socket.current = null; window.clearTimeout(previewTimer); };
-  }, [client, id, liveRoom, load, report, run, send]);
+  }, [advance, client, id, liveRoom, load, report, run, send]);
 
   const roomSeq = view?.through ?? 0;
   const roomCheckpoint = view?.room.snapshotThrough ?? 0;

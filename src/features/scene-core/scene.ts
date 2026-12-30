@@ -11,6 +11,7 @@ export type Explorer = { id: "g12" | "g13"; level: number; avatars: [Coord, Coor
 export type Escape = { id: "g11"; level: number; solved: number; finished: number[] };
 type Food = { ingredient: number; stage: "raw" | "washed" | "cut" | "cooked" };
 export type Kitchen = { id: "g04"; map: number; order: number | null; avatars: [Coord, Coord];
+  warmed?: boolean; swapped?: boolean;
   carrying: [Food | null, Food | null]; table: Food | null; plated: number[]; deadline: number; served: number[] };
 export type Decoration = { key: string; kind: string; x: number; y: number; angle: number; memory?: string; photo?: string; revision: number };
 export type World = { id: "c17" | "w23"; decorations: Decoration[]; recent: string; stargazingDecorations?: true };
@@ -22,7 +23,8 @@ export type SceneCommand =
   | { type: "scene.tribute"; id: string; photo?: string }
   | { type: "scene.badge"; badge: FlightBadge | null; previous: FlightBadge | null }
   | { type: "escape.solve"; stage: number; value: string }
-  | { type: "kitchen.start"; map: number; order: number; at: number }
+  | { type: "kitchen.start"; map: number; order: number; at: number; swap?: boolean; quick?: boolean }
+  | { type: "kitchen.warm"; at: number }
   | { type: "kitchen.use"; ingredient: number; at: number }
   | { type: "world.claimStargazingDecorations" }
   | { type: "world.put"; item: Omit<Decoration, "revision"> }
@@ -130,9 +132,15 @@ function applyKitchen(game: Kitchen, command: SceneCommand, actor: Seat): Kitche
       (game.order === null || game.deadline <= command.at || game.plated.length === orders[game.order].items.length),
     "这张订单还在进行中");
     return { ...game, map: command.map, order: command.order, avatars: map.start, carrying: [null, null], table: null,
-      plated: [], deadline: command.at + (3 + command.order % 3) * 60000 };
+      warmed: false, swapped: command.swap ? !game.swapped : !!game.swapped,
+      plated: [], deadline: command.at + (command.quick && command.order === 1 ? 90000 : (3 + command.order % 3) * 60000) };
   }
   check(game.order !== null && game.plated.length < orders[game.order].items.length, "请先开始一张新的订单");
+  if (game.swapped) actor = actor === 0 ? 1 : 0;
+  if (command.type === "kitchen.warm") {
+    check(actor === 1 && !game.warmed && Number.isSafeInteger(command.at) && command.at < game.deadline, "这一单已经热好锅了");
+    return { ...game, warmed: true };
+  }
   const map = kitchens[game.map];
   const tile = ([x, y]: Coord) => map.rows[y]?.[x];
   if (command.type === "scene.move") {

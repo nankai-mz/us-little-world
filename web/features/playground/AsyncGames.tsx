@@ -133,6 +133,8 @@ function BondGame({ props, state }: { props: GameProps; state: Bond }) {
 
 export function ChessBoard({ stones, enabled, onMove }: { stones: Stone[]; enabled: boolean; onMove?: (x: number, y: number) => void }) {
   const [cursor, setCursor] = useState(7 * boardSize + 7);
+  const [preview, aim] = useState<number | null>(null);
+  const activePointer = useRef<number | null>(null);
   const board = new Map(stones.map((stone) => [stone.y * boardSize + stone.x, stone]));
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   function keyboard(event: KeyboardEvent, index: number) {
@@ -145,7 +147,28 @@ export function ChessBoard({ stones, enabled, onMove }: { stones: Stone[]; enabl
     setCursor(index + move);
     buttons.current[index + move]?.focus();
   }
-  return <div className="play-chess" aria-label="十五路棋盘">
+  function cellAt(x: number, y: number) {
+    const target = document.elementFromPoint(x, y)?.closest("button");
+    if (!target) return null;
+    const index = buttons.current.indexOf(target);
+    return index < 0 || board.has(index) ? null : index;
+  }
+  function cancelAim() { activePointer.current = null; aim(null); }
+  return <div className="play-chess" aria-label="十五路棋盘" data-playable={enabled}
+    onPointerDown={e => {
+      if (!enabled || !e.isPrimary || e.button !== 0 || e.pointerType === "mouse") return;
+      activePointer.current = e.pointerId;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      aim(cellAt(e.clientX, e.clientY));
+    }}
+    onPointerMove={e => { if (activePointer.current === e.pointerId) aim(cellAt(e.clientX, e.clientY)); }}
+    onPointerCancel={cancelAim} onLostPointerCapture={cancelAim}
+    onPointerUp={e => {
+      if (activePointer.current !== e.pointerId) return;
+      const index = cellAt(e.clientX, e.clientY);
+      cancelAim();
+      if (enabled && index !== null) onMove?.(index % boardSize, Math.floor(index / boardSize));
+    }}>
     {Array.from({ length: boardSize ** 2 }, (_, index) => {
       const x = index % boardSize;
       const y = Math.floor(index / boardSize);
@@ -153,9 +176,15 @@ export function ChessBoard({ stones, enabled, onMove }: { stones: Stone[]; enabl
       const last = stone && stone === stones.at(-1);
       return <button type="button" key={index} ref={(element) => { buttons.current[index] = element; }}
         aria-label={`${String.fromCharCode(65 + x)}${y + 1} ${stone ? stone.by === 0 ? "黑棋" : "白棋" : "空位"}`}
+        data-aim={enabled && preview === index ? String.fromCharCode(65 + x) + (y + 1) : undefined}
         aria-disabled={!enabled || !!stone} data-stone={stone?.by} data-last={last || undefined}
         tabIndex={cursor === index ? 0 : -1} onFocus={() => setCursor(index)} onKeyDown={(event) => keyboard(event, index)}
-        onClick={() => { if (enabled && !stone) onMove?.(x, y); }} />;
+        onClick={event => {
+          // Touch and pen release use the pointer-capturing grid. Keyboard and mouse use normal clicks.
+          const pointer = (event.nativeEvent as PointerEvent).pointerType;
+          if (event.detail && (pointer === "touch" || pointer === "pen")) return;
+          if (enabled && !stone) onMove?.(x, y);
+        }} />;
     })}
   </div>;
 }
@@ -175,6 +204,7 @@ function ChessGame({ props, state }: { props: GameProps; state: Chess }) {
       ? `${props.members[game.winner]} 连成五颗，赢得本局` : props.seat === turn ? "轮到你落子" : `等待 ${props.members[turn]} 落子`}</p>
     <ChessBoard stones={replay ? replay.stones.slice(0, step) : game.stones}
       enabled={ownTurn} onMove={place} />
+    {ownTurn && <small className="touch-aim">按住预览，滑到目标松手落子。滑出棋盘可取消。</small>}
     {ownTurn && <details><summary>按坐标落子</summary>
       <div className="play-fields play-split">
         <label>棋盘列<select value={column} onChange={(event) => setColumn(Number(event.target.value))}>

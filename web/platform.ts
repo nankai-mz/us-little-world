@@ -11,14 +11,17 @@ import { createTransport } from "../src/core/transport";
 import { createCipherCache, setOfflineAccount } from "./cipherCache";
 import { webOutbox } from "./recordOutbox";
 
-export function createHostedService(account: string, sessionEnded: () => void) {
+export const trialTokens = new WeakMap<UsService, string>();
+export function createHostedService(account: string, sessionEnded: () => void, trialToken?: string) {
+  const vaultStorage = () => trialToken ? sessionStorage : localStorage;
   const prefix = `us.web.${account}.`;
   const transport = createTransport(async (action, data, signal) => {
     const unlocked = service.secrets;
-    const response = await fetch("/api/space", {
+    const response = await fetch(trialToken ? "/api/trial/space" : "/api/space", {
+      credentials: trialToken ? "omit" : "same-origin",
       method: "POST",
       signal,
-      headers: { "Content-Type": "application/json", "X-Us-Account": account },
+      headers: { "Content-Type": "application/json", "X-Us-Account": account, ...(trialToken ? { "X-Us-Trial": trialToken } : {}) },
       body: JSON.stringify({ action, data }),
     });
     if (response.status === 401) {
@@ -28,9 +31,9 @@ export function createHostedService(account: string, sessionEnded: () => void) {
     }
     if (response.status >= 500) throw new Error("Website unavailable");
     const result = await response.json();
-    if (["DEVICE_REVOKED", "DEVICE_UNBOUND", "MEMBER_REQUIRED", "SPACE_CLOSED"].includes(result.error?.code))
+    if (!trialToken && ["DEVICE_REVOKED", "DEVICE_UNBOUND", "MEMBER_REQUIRED", "SPACE_CLOSED"].includes(result.error?.code))
       setOfflineAccount(null);
-    if (action === "getSpace" && result.success && unlocked && unlocked === service.secrets)
+    if (!trialToken && action === "getSpace" && result.success && unlocked && unlocked === service.secrets)
       setOfflineAccount(result.data?.status === "active" ? account : null);
     return result;
   }, { hosted: true });
@@ -47,16 +50,17 @@ export function createHostedService(account: string, sessionEnded: () => void) {
     catch { return false; }
   });
   const service = new UsService(transport, {
-    get: (key) => accessStorage(() => localStorage.getItem(prefix + key)),
-    set: (key, value) => accessStorage(() => localStorage.setItem(prefix + key, value)),
-    remove: (key) => accessStorage(() => localStorage.removeItem(prefix + key)),
+    get: (key) => accessStorage(() => vaultStorage().getItem(prefix + key)),
+    set: (key, value) => accessStorage(() => vaultStorage().setItem(prefix + key, value)),
+    remove: (key) => accessStorage(() => vaultStorage().removeItem(prefix + key)),
   }, browserRandom, {
-    recordReceipts: true, managedPhotos: true, cipherCache, outbox: webOutbox,
+    recordReceipts: true, managedPhotos: true, ...(trialToken ? {} : { cipherCache, outbox: webOutbox }),
     enrollmentLock: async (work) => {
       if (!navigator.locks) throw new AppError("LOCKS_UNAVAILABLE", "当前浏览器无法安全完成首次登记，请更新浏览器后重试");
       return await navigator.locks.request(`us-web-enrollment:${account}`, { ifAvailable: true }, async (lock) => lock ? work() : undefined);
     },
   });
+  if (trialToken) trialTokens.set(service, trialToken);
   return service;
 }
 export function createBrowserService(mode: "demo" | "personal") {

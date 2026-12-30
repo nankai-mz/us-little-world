@@ -11,6 +11,7 @@ export function openWebRepository(filename: string) {
   const db = new DatabaseSync(filename);
   try {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL");
+    if (filename === ":memory:") db.exec("PRAGMA max_page_count=4096");
     const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
     if (![0, 1, 2, 3].includes(version)) throw new Error("Unsupported Web database version");
     if (version < 2) {

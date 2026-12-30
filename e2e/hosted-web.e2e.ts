@@ -7,6 +7,44 @@ import { signIn, startReleaseFixture } from "./release-fixture";
 import { exerciseWebWorkload } from "./web-workload";
 import { spaceDay } from "../src/core/date";
 
+test("访客首页只使用示例，登录后进入成员空间", async ({}, info) => {
+  const fixture = await startReleaseFixture();
+  let browser: Browser | undefined;
+  try {
+    browser = await chromium.launch({ channel: process.env.US_WEB_BROWSER_CHANNEL,
+      args: [`--ignore-certificate-errors-spki-list=${fixture.certificatePin}`] });
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (request.method() !== "GET") writes.push(new URL(request.url()).pathname);
+    });
+    await page.goto(fixture.origin + "/?trial");
+    await expect(page.getByText("周六 · 傍晚")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("guest.png"), fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByText("翻到下一篇", { exact: false }).click();
+    await expect(page.getByText("周日 · 午后")).toBeVisible();
+    await page.getByRole("button", { name: "清单" }).click();
+    await page.getByRole("checkbox").first().uncheck();
+    await page.getByRole("button", { name: "一起做" }).click();
+    await page.getByText("抽一个灵感").click();
+    await expect(page.getByText("换一个")).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "清单" }).click();
+    await expect(page.getByRole("checkbox").first()).toBeChecked();
+    await page.getByText("成员登录").click();
+    await expect(page.getByLabel("网站账号")).toBeVisible();
+    await page.getByText("访客体验").click();
+    await expect(page.getByText("周六 · 傍晚")).toBeVisible();
+    expect(writes).toEqual([]);
+    await signIn(page, fixture.origin, "first", fixture.accounts.first);
+    await expect(page.getByRole("button", { name: "创建双人空间", exact: true })).toBeVisible();
+  } finally {
+    await browser?.close();
+    await fixture.close();
+  }
+});
+
 test("独立浏览器配对、同步图文、隔离私人记录并恢复解锁", async ({}, info) => {
   test.setTimeout(240000);
   const firstPhrase = "first browser unlock phrase";
@@ -691,12 +729,14 @@ test("独立浏览器配对、同步图文、隔离私人记录并恢复解锁",
       await expect(a.getByRole("dialog")).toHaveCount(0);
     }
     await b.goto(`${origin}/app/settings`);
+    await b.locator(".profile-preferences summary").click();
     const galaxyPreference = b.getByRole("checkbox", { name: /回忆银河/ });
     await expect(galaxyPreference).toBeChecked();
     await galaxyPreference.uncheck();
     await b.goto(`${origin}/app/memories/galaxy`);
     await expect(b.getByRole("button", { name: "前往设置" })).toBeVisible();
     await b.getByRole("button", { name: "前往设置" }).click();
+    await b.locator(".profile-preferences summary").click();
     await b.getByRole("checkbox", { name: /回忆银河/ }).check();
     await b.getByRole("checkbox", { name: /减少动态效果/ }).check();
     let galaxyDownloads = 0;

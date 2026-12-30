@@ -1,5 +1,5 @@
 import { AppError, type ApiReply } from "../../core/types";
-import { playActions, type PlayStage, type Seat } from "../../features/play-core/protocol";
+import { playActions, type PlayStage, type RoomHeader, type Seat } from "../../features/play-core/protocol";
 import { verifyPlaySocket } from "../../features/play-core/realtime";
 import { works } from "../works/works";
 import { authorizedRoom, playAccess, removeRoom, rooms, type PlayActor } from "./rooms";
@@ -10,7 +10,7 @@ import { markRecordChange } from "../web-sync";
 
 const stages: PlayStage[] = ["async_games", "shared_canvas", "realtime_games", "creative_worlds"];
 const supported = new Set<string>(Object.values(playActions));
-const reading = new Set<string>([playActions.config, playActions.list, playActions.get, playActions.listWorks,
+const reading = new Set<string>([playActions.inbox, playActions.config, playActions.list, playActions.get, playActions.listWorks,
   playActions.getWork, playActions.getSnapshot]);
 
 export function createPlayApi(repository: PlayRepository, flags: string, now: () => number,
@@ -26,6 +26,12 @@ export function createPlayApi(repository: PlayRepository, flags: string, now: ()
       return repository.read(async (tx) => {
         check(sessionValid(), "AUTH_REQUIRED", "当前网站会话已失效");
         const access = await playAccess(tx, actor);
+        if (roomId === "inbox") {
+          check(access.space.members.length === 2 && keyVersion === undefined, "PAIR_REQUIRED", "请先完成配对");
+          if (proof) check(verifyPlaySocket({ roomId, spaceId: actor.spaceId, deviceId: actor.deviceId, nonce: proof.nonce },
+            proof.signature, access.device.signingPublicKey), "DEVICE_PROOF_INVALID", "设备签名未通过");
+          return access.space.members[0] === actor.accountId ? 0 : 1;
+        }
         const room = await authorizedRoom(tx, roomId, access, now(), active);
         check(room.mode === "realtime" && room.keyVersion === access.space.keyVersion,
           "ROOM_UNAVAILABLE", "此房间当前无法实时连接");
@@ -62,6 +68,22 @@ export function createPlayApi(repository: PlayRepository, flags: string, now: ()
         log(error);
         return { success: false, error: { code: "INTERNAL_ERROR", message: "暂时无法同步活动" } };
       }
+    },
+    // Only the local gateway can initiate this check. Never expose it as a player action.
+    async pauseUnattended(roomId: string, missingSeat: () => boolean) {
+      if (!active.has("realtime_games") || !missingSeat()) return false;
+      try {
+        return await repository.write(async (tx) => {
+          const room: RoomHeader | null = await tx.get(collections.rooms, roomId);
+          const at = now();
+          if (!room?.direct || room.stage !== "realtime_games" || room.mode !== "realtime" ||
+            room.status !== "active" || !room.lastSeq || (room.expiresAt !== null && room.expiresAt <= at) ||
+            !missingSeat()) return false;
+          await tx.put(collections.rooms, roomId, { ...room, status: "paused", finish: [],
+            pausedAt: at, updatedAt: at, revision: room.revision + 1 });
+          return true;
+        });
+      } catch (error) { log(error); return false; }
     },
     async prune() {
       if (!await repository.read(async (tx) => tx.expired(now(), 1).length || tx.mediaGarbage(1).length)) return;

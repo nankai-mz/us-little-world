@@ -17,7 +17,7 @@ import { MemoryTreeEditor } from "./MemoryTree";
 type Props = {
   service: UsService; client: PlayClient; view: RoomView; game: MediaGame; seat: Seat; disabled: boolean; reduceMotion?: boolean;
   shared: Entry[]; members: [string, string]; submit: (command: MediaCommand) => Promise<boolean>;
-  openMemory: (entry: Entry) => void; report: (error: unknown) => void;
+  addPhoto: () => void; openMemory: (entry: Entry) => void; report: (error: unknown) => void;
 };
 
 function options(entries: Entry[]) {
@@ -77,7 +77,7 @@ function PhotoPuzzle({ props, game }: { props: Props; game: Extract<MediaGame, {
     if (item) void props.submit({ type: "puzzle.pick", size, photo: { recordId: item.recordId, fileId: item.fileId } });
   }}>
     <h3>从共同相册选择照片</h3>
-    {!photoOptions.length ? <p>共同相册里还没有可用照片。</p> : <>
+    {!photoOptions.length ? <><p>共同相册里还没有可用照片。</p><button className="secondary" type="button" onClick={props.addPhoto}>添加共同照片</button></> : <>
       <label>拼图照片<select value={selection} required onChange={(event) => select(event.target.value)}>
         <option value="">选择照片</option>{photoOptions.map((item) => <option key={item.fileId} value={item.fileId}>{item.name}</option>)}
       </select></label>
@@ -156,7 +156,7 @@ function DateRoom({ props, game }: { props: Props; game: Extract<MediaGame, { id
       <div className="play-actions"><button type="button" onClick={() =>
         setFile(available[crypto.getRandomValues(new Uint32Array(1))[0] % available.length].fileId)}>抽取一张</button>
         <button className="primary">把照片设为题目</button></div>
-    </> : <p>需要一张有记录日期的共同照片。</p>}
+    </> : <><p>需要一张有记录日期的共同照片。</p><button className="secondary" type="button" onClick={props.addPhoto}>添加共同照片</button></>}
   </form> : <p>等 {props.members[game.author]} 选一张照片。</p>;
 
   return <>

@@ -17,6 +17,52 @@ const id = () => randomBytes(16).toString("hex");
 const flags = "playground,async_games,shared_canvas";
 const rejected = (code: string) => ({ success: false, error: { code } });
 
+it("站内邀请只投递给同一空间的搭档，接受时才建房，重复回应不会再建一局", async () => {
+  const files = openWebRepository(":memory:");
+  let now = Date.now();
+  const api = createPlayApi(files.playRepository, flags, () => now, hashText, error => { throw error; });
+  const spaceId = id();
+  const a = await newSecrets(browserRandom, "a", spaceId), b = await newSecrets(browserRandom, "b", spaceId);
+  a.spaceKeys[1] = b.spaceKeys[1] = b64(randomBytes(32));
+  const call = (user: typeof a, action: string, data: Record<string,unknown> = {}) => api.call({
+    spaceId, accountId: user.userId, deviceId: user.deviceId,
+  }, action, data, () => true);
+  async function send(user: typeof a) {
+    const roomId = id(), inviteId = id();
+    const meta = { id:roomId, spaceId, seedDeviceId:user.deviceId, createdBy:user.userId,
+      keyVersion:1, mode:"realtime", stage:"shared_canvas" } as const;
+    const seed = await encryptPlay({ activityId: "g01", title: "加密画画" }, user, seedContext(meta), browserRandom);
+    const reply = await call(user, playActions.invite, { roomId, inviteId, stage: meta.stage, mode: meta.mode, seed, initialTurn:null });
+    expect(reply.success).toBe(true);
+    expect(JSON.stringify(reply)).not.toContain("加密画画");
+    return { roomId, inviteId, reply };
+  }
+  try {
+    await files.repo.put("spaces", spaceId, { id:spaceId, status:"active", keyVersion:1, members:["a","b"] });
+    for(const s of [a,b]) await files.repo.put("devices",s.deviceId,{
+      id:s.deviceId,userId:s.userId,spaceId,status:"active",...publicKeys(s),
+    });
+    const offer = await send(a);
+    expect(await call(b, playActions.inbox)).toMatchObject({data:{sender:"a",recipient:"b",id:offer.inviteId,state:"pending"}});
+    expect((await send(b)).reply).toMatchObject({data:{id:offer.inviteId}});
+    expect(await call(b, playActions.list)).toMatchObject({data:{items:[]}});
+    expect(await call(a, playActions.respond, {inviteId:offer.inviteId,state:"accepted"})).toMatchObject(rejected("MEMBER_REQUIRED"));
+    expect(await call(b, playActions.respond, {inviteId:offer.inviteId,state:"cancelled"})).toMatchObject(rejected("MEMBER_REQUIRED"));
+    expect(await call(a, playActions.respond, {inviteId:offer.inviteId,state:"cancelled"})).toMatchObject({data:{state:"cancelled"}});
+    expect(await call(b, playActions.respond, {inviteId:offer.inviteId,state:"accepted"})).toMatchObject(rejected("INVITE_EXPIRED"));
+    const old = await send(a);
+    now += 301000;
+    expect(await call(b, playActions.inbox)).toMatchObject({data:null});
+    expect(await call(b, playActions.respond, {inviteId:old.inviteId,state:"accepted"})).toMatchObject(rejected("INVITE_EXPIRED"));
+    const fresh = await send(b);
+    const accept = () => call(a, playActions.respond, {inviteId:fresh.inviteId,state:"accepted"});
+    const both = await Promise.all([accept(),accept()]);
+    for(const r of both) expect(r).toMatchObject({data:{state:"accepted",room:{id:fresh.roomId,memberIds:["b","a"],ready:[0,1],status:"active"}}});
+    expect(await call(a, playActions.list)).toMatchObject({data:{items:[{id:fresh.roomId}]}});
+    expect(await call(b, playActions.respond, {inviteId:fresh.inviteId,state:"cancelled"})).toMatchObject(rejected("INVITE_EXPIRED"));
+  } finally { files.close(); }
+});
+
 it("同一房间的双人权限、回合 CAS、重发回执、密钥轮换和过期清理", async () => {
   const files = openWebRepository(":memory:");
   let now = Date.now();
