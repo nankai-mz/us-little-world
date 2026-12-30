@@ -184,6 +184,7 @@ test("Firefox 与 WebKit 双人图文、冷启动离线与互换浏览器恢复"
     await checkDiary(a, "WebKit 共同日记", "共同竖图.png", 120);
     await expect(a.getByRole("heading", { name: "WebKit 私人日记" })).toHaveCount(0);
     await b.goto(`${origin}/app/settings`);
+    await b.getByText("偏好、离线与安装", { exact: true }).click();
     await b.getByRole("checkbox", { name: /本机密文缓存/ }).check();
     await b.goto(`${origin}/app/memories`);
     await checkDiary(b, "Firefox 共同日记", "共同横图.jpg", 54);

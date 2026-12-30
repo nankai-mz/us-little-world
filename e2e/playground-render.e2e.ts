@@ -25,6 +25,7 @@ async function mountPlayFixture(page: Page, contents: string) {
         ${contents}
       `,
     },
+    loader: { ".webp": "dataurl" },
     bundle: true, write: false, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
   });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });

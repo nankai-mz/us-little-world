@@ -244,6 +244,8 @@ test("独立浏览器配对、同步图文、隔离私人记录并恢复解锁",
       }, name);
     }
     await b.goto(`${origin}/app/settings`);
+    const preferences = b.getByText("偏好、离线与安装", { exact: true });
+    await preferences.click();
     const cache = b.getByRole("checkbox", { name: /本机密文缓存/ });
     await expect(cache).not.toBeChecked();
     await cache.check();
@@ -439,11 +441,13 @@ test("独立浏览器配对、同步图文、隔离私人记录并恢复解锁",
     await a.getByRole("heading", { name: "合成共同图文", exact: true }).click();
     await expect(a.getByRole("dialog").locator(".detail-body")).toHaveText("离线重开后编辑的正文");
     await expect(a.getByText("离线重开后的私人日记", { exact: true })).toHaveCount(0);
+    await preferences.click();
     fixture.publishWorkerUpdate();
     await b.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())?.update(); });
     const update = b.getByRole("button", { name: "有新版本，更新并重新打开" });
     await expect(update).toBeVisible();
     await Promise.all([b.waitForEvent("load"), update.click()]);
+    await preferences.click();
     await expect(cache).toBeChecked();
     expect(await b.evaluate(async () => (await caches.keys()).some((name) => name.endsWith("-fixture-update")))).toBe(true);
     await cache.uncheck();
@@ -729,14 +733,14 @@ test("独立浏览器配对、同步图文、隔离私人记录并恢复解锁",
       await expect(a.getByRole("dialog")).toHaveCount(0);
     }
     await b.goto(`${origin}/app/settings`);
-    await b.locator(".profile-preferences summary").click();
+    await preferences.click();
     const galaxyPreference = b.getByRole("checkbox", { name: /回忆银河/ });
     await expect(galaxyPreference).toBeChecked();
     await galaxyPreference.uncheck();
     await b.goto(`${origin}/app/memories/galaxy`);
     await expect(b.getByRole("button", { name: "前往设置" })).toBeVisible();
     await b.getByRole("button", { name: "前往设置" }).click();
-    await b.locator(".profile-preferences summary").click();
+    await preferences.click();
     await b.getByRole("checkbox", { name: /回忆银河/ }).check();
     await b.getByRole("checkbox", { name: /减少动态效果/ }).check();
     let galaxyDownloads = 0;
@@ -834,6 +838,7 @@ test("独立浏览器配对、同步图文、隔离私人记录并恢复解锁",
     await b.goto(`${origin}/app/memories/ai`);
     await expect(b.getByRole("button", { name: "前往设置" })).toBeVisible();
     await b.getByRole("button", { name: "前往设置" }).click();
+    await preferences.click();
     await b.getByRole("checkbox", { name: /外部地图试用/ }).check();
     await b.getByRole("checkbox", { name: /AI 回忆助手试用/ }).check();
     const mapRequests: { url: string; referer?: string }[] = [];

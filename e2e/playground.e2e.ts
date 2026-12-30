@@ -302,7 +302,9 @@ test("同源 WSS 实时笔迹、断线重连、PNG 导出与双端场景和照�
     await expect(a.getByLabel("画面物件").locator("option").last()).toContainText("断线时的小便签");
     await a.getByRole("button", { name: "确认收藏当前版本" }).click();
     await b.getByRole("button", { name: "确认收藏当前版本" }).click();
+    await b.getByText("房间设置", { exact: true }).click();
     await expect(b.getByText(/实时房间 · 可以继续/)).toBeVisible();
+    await b.getByText("房间设置", { exact: true }).click();
     await a.getByRole("button", { name: "放入共同作品馆" }).click();
     await expect(a.getByRole("button", { name: "导出 PNG" })).toBeVisible();
     a.once("dialog", (dialog) => void dialog.accept());
@@ -596,7 +598,7 @@ test("照片、画猜、养成、协作关卡和共建世界均可从双端正�
     await b.getByRole("button", { name: "我准备好了" }).click();
     await a.getByRole("button", { name: "开始备菜" }).click();
     await expect(b.getByRole("heading", { name: "番茄炒蛋" })).toBeVisible();
-    await expect(b.getByText(/你负责烹饪/)).toBeVisible();
+    await expect(b.getByText(/我掌勺/)).toBeVisible();
 
     for (const [path, title] of [["/app/play/games/g12", "踏上第一颗星"], ["/app/play/games/g13", "光和影一起出发"]] as const) {
       await openActivity(a, b, origin, path, title);
@@ -976,11 +978,11 @@ test("小屋家具可触屏拖动，原位被修改时保留搭档的版本", as
     await openActivity(a, b, origin, "/app/play/world/house", "能挪家具的小屋");
     await a.getByLabel("物件", { exact: true }).selectOption("fridge");
     await a.getByRole("button", { name: "把物件放在这里" }).click();
-    await expect(fridge).toHaveCSS("touch-action", "auto");
+    await expect(fridge).toHaveCSS("touch-action", "manipulation");
     await fridge.tap();
     await b.getByRole("button", { name: "移动物件" }).tap();
     await expect(fridge).toHaveCSS("touch-action", "none");
-    await expect(target).toHaveCSS("touch-action", "auto");
+    await expect(target).toHaveCSS("touch-action", "manipulation");
     await dragToSecondCell();
     await expect(cell(a, 2, "空地")).toBeVisible();
 
@@ -994,7 +996,7 @@ test("小屋家具可触屏拖动，原位被修改时保留搭档的版本", as
     await dragToSecondCell();
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await expect(cell(b, 2, "冰箱").locator(".play-world-marker > span")).toHaveAttribute("style", /rotate\(90deg\)/);
-    await expect(cell(b, 2, "冰箱")).toHaveCSS("touch-action", "auto");
+    await expect(cell(b, 2, "冰箱")).toHaveCSS("touch-action", "manipulation");
     await cell(a, 2, "冰箱").dragTo(cell(a, 3, "空地"));
     await expect(cell(b, 3, "冰箱")).toBeVisible();
     await b.getByText("房间设置", { exact: true }).click();
@@ -1141,7 +1143,8 @@ test("星际探险的过场可跳过，重连续局与纪念碑沿用共享进�
     await a.getByRole("button", { name: "移除照片" }).click();
     await a.getByRole("button", { name: "收藏到我们的小世界" }).click();
     await expect(a.getByRole("dialog")).toHaveCount(0);
-    await b.getByRole("button", { name: "刷新", exact: true }).click();
+    await b.reload();
+    await b.getByText("星球纪念碑", { exact: true }).click();
     await expect(b.getByText("纪念碑上的照片已移除。")).toBeVisible();
     await expect(b.getByAltText("纪念碑上的共同照片")).toHaveCount(0);
   } finally {
@@ -1165,7 +1168,11 @@ test("梦想地图沿用愿望目标日期与状态，两人并发生成一条�
       await page.getByLabel("画面物件").selectOption({ index: 1 });
       await expect(page.getByText("目标 2027.03.16", { exact: true })).toBeVisible();
     };
-    const refresh = (page: Page) => page.getByRole("button", { name: "刷新", exact: true }).click();
+    // Room progress and the underlying wish are separate. Reopen the room to load both.
+    const refreshWish = async (page: Page) => {
+      await page.reload();
+      await selectWish(page);
+    };
     const generate = (page: Page) => page.getByRole("button", { name: "生成共同回忆" });
     const reopen = (page: Page) => page.getByRole("button", { name: "打开完成回忆" });
     const restore = (page: Page) => page.getByRole("button", { name: "重新列为待完成" });
@@ -1195,17 +1202,17 @@ test("梦想地图沿用愿望目标日期与状态，两人并发生成一条�
     const card = b.locator(".plan-card").filter({ hasText: wish });
     await card.getByRole("button", { name: "标记实现" }).click();
     await expect(card.getByRole("button", { name: "已经实现" })).toBeVisible();
-    await refresh(a);
+    await refreshWish(a);
     await expect(restore(a)).toBeVisible();
     await restore(a).click();
     await expect(a.getByRole("button", { name: "标记愿望完成" })).toBeVisible();
-    await refresh(b);
+    await b.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(card.getByRole("button", { name: "标记实现" })).toBeVisible();
     await card.getByRole("button", { name: "标记实现" }).click();
     await expect(card.getByRole("button", { name: "已经实现" })).toBeVisible();
     await b.goto(room);
     await selectWish(b);
-    await refresh(a);
+    await refreshWish(a);
     await expect(generate(a)).toBeEnabled();
     await expect(generate(b)).toBeEnabled();
 
@@ -1252,10 +1259,12 @@ test("两位成员绘制 100 笔并经历 10 次断线，两端重开后顺序�
     }));
     for (const site of sites) await site.page.getByText("浏览与编辑物件").click();
     const drawFive = async (site: typeof sites[number], cycle: number) => {
-      const bounds = await site.canvas.boundingBox();
-      if (!bounds) throw new Error("Cannot locate canvas for drawing");
-      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
       for (let stroke = 0; stroke < 5; stroke++) {
+        // An offline notice can move the canvas after a stroke.
+        await site.canvas.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+        const bounds = await site.canvas.boundingBox();
+        if (!bounds) throw new Error("Cannot locate canvas for drawing");
+        const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
         const offset = (stroke - 2) * 8;
         await site.page.mouse.move(x + offset, y - 16);
         await site.page.mouse.down();
@@ -1578,7 +1587,7 @@ test("发布工具恢复两份成员密钥、天空作品新版及旧版，并�
     await expect(recoveredA.getByRole("link", { name: /甲的私人棋谱/ })).toBeVisible();
     await expect(recoveredA.getByRole("link", { name: /两扇恢复的窗|乙的私人天空/ })).toHaveCount(0);
     await filter.selectOption("world");
-    await expect(recoveredA.getByText("这个主题还没有作品。")).toBeVisible();
+    await expect(recoveredA.getByRole("heading", {name: "这个主题还没有作品"})).toBeVisible();
     await filter.selectOption("create");
     const restoredCard = recoveredA.getByRole("link", { name: /两扇恢复的窗/ });
     await expect(restoredCard).toBeVisible();

@@ -131,9 +131,23 @@ test("糯米的局部触摸不扣次数，四种养成动作单独计数", async
     await expect(pet).toHaveAttribute("data-action","");
     await expect(room).toContainText("累计陪伴 0 次");
     for (const action of ["feed","pat","play","sleep"]) {
+      // Record the actual peak in the page. A slow CI renderer can miss it between driver calls.
+      const jump = action === "play" ? await pet.evaluateHandle(el => {
+        let peak = 0;
+        const observer = new MutationObserver(() => {
+          if (el.dataset.action === "play")
+            peak = Math.max(peak, Number(el.style.getPropertyValue("--lift")));
+        });
+        observer.observe(el, { attributes: true, attributeFilter: ["style"] });
+        return { read: () => peak, stop: () => observer.disconnect() };
+      }) : null;
       await room.locator(".mochi-icon."+action).last().click();
       await expect(pet).toHaveAttribute("data-action",action);
-      if(action==="play") await expect.poll(()=>level("--lift"),{intervals:[40]}).toBeGreaterThan(.6);
+      if (jump) {
+        await expect.poll(() => jump.evaluate(sample => sample.read())).toBeGreaterThan(.6);
+        await jump.evaluate(sample => sample.stop());
+        await jump.dispose();
+      }
       await room.screenshot({path:info.outputPath(action+".png")});
     }
     await expect(room).toContainText("累计陪伴 4 次");
