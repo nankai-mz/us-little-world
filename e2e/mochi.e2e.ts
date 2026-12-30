@@ -5,6 +5,8 @@ test.use({ hasTouch: true, viewport: {width: 375, height: 812},
   ...(process.env.MOCHI_PHONE ? {isMobile:true,deviceScaleFactor:3} : {}) });
 
 test("糯米的局部触摸不扣次数，四种养成动作单独计数", async ({page}, info) => {
+  // Allow for slow WebGL screenshots on CI without relaxing individual assertions.
+  test.setTimeout(120_000);
   const server = await createServer({server:{host:"127.0.0.1",port:0,strictPort:false}});
   try {
     await server.listen();
